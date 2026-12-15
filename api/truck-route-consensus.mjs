@@ -22,7 +22,9 @@ async function finalize(result,input,policy,now){
 
 export async function calculateConsensusTruckRoute(input,{calculator=calculateTruckRoute,providers=providerSequenceFromOptions(),policy=readRoutingPolicy(),now=new Date()}={}){
  if(!Array.isArray(providers)||!providers.length)throw Object.assign(Error('Commercial truck routing is not configured yet.'),{statusCode:503});
- const primaryProvider=providers[0],primary=applyRouteIntegrityAudit(await calculator(input,{providers:[primaryProvider]}));
+ const primaryProvider=providers[0],secondaryProvider=providers[1];
+ const {alternatives=[],...primaryCandidate}=await calculator(input,{providers:[primaryProvider],includeHereAlternatives:primaryProvider.id==='here'&&secondaryProvider?.id==='tomtom'});
+ const primary=applyRouteIntegrityAudit(primaryCandidate);
  if(providers.length<2){
   const crossCheck={
    schema:'dl-route-consensus/v1',status:'single-provider',confidence:'unverified',checkedAt:new Date(now).toISOString(),
@@ -34,7 +36,6 @@ export async function calculateConsensusTruckRoute(input,{calculator=calculateTr
   const notices=[...(primary.route?.notices||[]),crossCheck.notice];
   return finalize({...primary,route:{...primary.route,notices,crossCheck},crossCheck},input,policy,now);
  }
- const secondaryProvider=providers[1];
  const secondaryInput={...input,origin:{lat:primary.origin.lat,lng:primary.origin.lng,label:primary.origin.label},destination:{lat:primary.destination.lat,lng:primary.destination.lng,label:primary.destination.label}};
  let secondary;
  try{secondary=applyRouteIntegrityAudit(await calculator(secondaryInput,{providers:[secondaryProvider]}));}
@@ -44,9 +45,23 @@ export async function calculateConsensusTruckRoute(input,{calculator=calculateTr
   const crossCheck={schema:'dl-route-consensus/v1',status:'blocked',confidence:'blocked',providers:[primaryProvider.label,secondaryProvider.label],guidanceEligible:false,reasons:[String(error?.message||'Secondary provider unavailable')],notice,secondaryError:String(error?.message||'Secondary provider unavailable'),configuredProviders:providers.map(providerSummary)};
   return finalize({...primary,route:{...primary.route,notices,criticalNotices,guidanceEligible:false,crossCheck},crossCheck},input,policy,now);
  }
- const result=applyRouteConsensus(primary,secondary,{primaryProvider:primaryProvider.label,secondaryProvider:secondaryProvider.label});
+ const comparisonOptions={primaryProvider:primaryProvider.label,secondaryProvider:secondaryProvider.label};
+ let selected=primary,result=applyRouteConsensus(primary,secondary,comparisonOptions);
+ if(result.crossCheck.status!=='aligned'&&secondary.route?.guidanceEligible&&primaryProvider.id==='here'&&secondaryProvider.id==='tomtom'){
+  for(const alternative of alternatives.slice(0,2)){
+   const audited=applyRouteIntegrityAudit(alternative.result);
+   if(!audited.route?.guidanceEligible)continue;
+   const compared=applyRouteConsensus(audited,secondary,comparisonOptions);
+   if(compared.crossCheck.status!=='aligned')continue;
+   selected=audited;
+   result=compared;
+   result.crossCheck.selectedPrimaryRank=alternative.rank;
+   result.crossCheck.reasons=[`HERE alternative ${alternative.rank-1} passed the independent TomTom cross-check.`,...result.crossCheck.reasons];
+   break;
+  }
+ }
  result.crossCheck.configuredProviders=providers.map(providerSummary);
- result.crossCheck.primaryIntegrity=primary.integrityAudit;
+ result.crossCheck.primaryIntegrity=selected.integrityAudit;
  result.crossCheck.secondaryIntegrity=secondary.integrityAudit;
  result.route={...(result.route||{}),crossCheck:result.crossCheck};
  return finalize(result,input,policy,now);
