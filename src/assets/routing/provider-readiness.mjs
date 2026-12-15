@@ -5,6 +5,8 @@ const DEFINITIONS=Object.freeze([
 
 const clean=value=>String(value??'').trim();
 const unique=values=>[...new Set(values)];
+const HERE_PREVIEW_KEY='HERE_API_KEY2';
+const allowsHerePreviewKey=env=>clean(env?.VERCEL_ENV).toLowerCase()==='preview';
 const placeholder=value=>{
  const folded=value.toLowerCase().replace(/[\s_-]+/g,'-');
  return /^<.*>$/.test(value)||/^(?:change|replace)(?:-me)?$/.test(folded)||
@@ -27,7 +29,8 @@ export function inspectRoutingCredential(value){
 }
 
 function resolveProvider(env,definition){
- const names=[definition.canonical,...definition.aliases];
+ const aliases=definition.id==='here'&&allowsHerePreviewKey(env)?[...definition.aliases,HERE_PREVIEW_KEY]:definition.aliases;
+ const names=[definition.canonical,...aliases];
  const entries=names.map(name=>({name,value:clean(env?.[name]),inspection:inspectRoutingCredential(env?.[name])})).filter(entry=>entry.value);
  const invalid=entries.filter(entry=>!entry.inspection.valid),distinct=unique(entries.map(entry=>entry.value));
  const issues=[];
@@ -44,10 +47,17 @@ function resolveProvider(env,definition){
    credentialNormalized:Boolean(selected?.inspection.normalized),
    source:selected?.name||definition.canonical,
    canonicalConfigured:entries.some(entry=>entry.name===definition.canonical),
-   aliasesConfigured:definition.aliases.filter(name=>entries.some(entry=>entry.name===name)),
+   aliasesConfigured:aliases.filter(name=>entries.some(entry=>entry.name===name)),
    issues:unique(issues)
   }
  };
+}
+
+// Preview-only alias is accepted by the server and diagnostics through the same validation.
+// Existing production key names and precedence are unchanged.
+export function selectHereRoutingCredential(env={}){
+ if(allowsHerePreviewKey(env)&&clean(env[HERE_PREVIEW_KEY]))return resolveProvider(env,DEFINITIONS[0]).value;
+ return clean(env.TRUCK_ROUTING_HERE_API_KEY)||clean(env.HERE_API_KEY);
 }
 
 export function readRoutingProviderReadiness(env={},policy={}){

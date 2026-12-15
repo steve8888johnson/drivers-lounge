@@ -3,6 +3,7 @@ import assert from'node:assert/strict';
 import{readFile}from'node:fs/promises';
 import{spawnSync}from'node:child_process';
 import healthHandler from'../api/truck-route-health.mjs';
+import{providerSequenceFromOptions}from'../api/truck-route.mjs';
 import{inspectRoutingCredential,readRoutingProviderReadiness}from'../src/assets/routing/provider-readiness.mjs';
 
 const HERE='here_abcdefghijklmnopqrstuvwxyz_123456789';
@@ -44,6 +45,30 @@ test('two distinct valid providers satisfy the independent release gate',()=>{
  const value=readRoutingProviderReadiness({TRUCK_ROUTING_HERE_API_KEY:HERE,TRUCK_ROUTING_TOMTOM_API_KEY:TOMTOM},policy({requireCrossCheck:true}));
  assert.equal(value.crossCheckConfigured,true);assert.equal(value.releaseEligible,true);assert.equal(value.guidanceAllowed,true);
  assert.equal(value.independentProviderCount,2);assert.deepEqual(value.blockers,[]);
+});
+
+test('the separate HERE secret supplies both diagnostics and the route adapter only in Vercel Preview',()=>{
+ const env={VERCEL_ENV:'preview',HERE_API_KEY2:HERE,TOMTOM_API_KEY:TOMTOM};
+ const readiness=readRoutingProviderReadiness(env,policy({requireCrossCheck:true}));
+ assert.equal(readiness.crossCheckConfigured,true);
+ assert.equal(readiness.primaryProvider.source,'HERE_API_KEY2');
+ assert.equal(JSON.stringify(readiness).includes(HERE),false);
+ assert.deepEqual(providerSequenceFromOptions({},env).map(item=>item.id),['here','tomtom']);
+ assert.equal(providerSequenceFromOptions({provider:'here'},env)[0].key,HERE);
+ for(const VERCEL_ENV of ['production','development','']){
+  const other={...env,VERCEL_ENV};
+  assert.equal(readRoutingProviderReadiness(other,policy()).providers[0].state,'missing');
+  assert.deepEqual(providerSequenceFromOptions({},other).map(item=>item.id),['tomtom']);
+ }
+ const production={...env,VERCEL_ENV:'production',HERE_API_KEY:'here_production_abcdefghijklmnopqrstuvwxyz'};
+ assert.equal(providerSequenceFromOptions({provider:'here'},production)[0].key,production.HERE_API_KEY);
+});
+
+test('preview HERE alias conflicts or malformed values do not silently change the selected key',()=>{
+ const env={VERCEL_ENV:'preview',HERE_API_KEY2:HERE,HERE_API_KEY:'here_different_abcdefghijklmnopqrstuvwxyz'};
+ assert.ok(readRoutingProviderReadiness(env,policy()).blockers.includes('conflicting_provider_aliases'));
+ assert.deepEqual(providerSequenceFromOptions({provider:'here'},env),[]);
+ assert.deepEqual(providerSequenceFromOptions({provider:'here'},{...env,HERE_API_KEY2:'short'}),[]);
 });
 
 test('placeholder, conflicting aliases and duplicate provider values fail closed',()=>{
@@ -89,7 +114,7 @@ test('health endpoint reports readiness without ever serializing credentials',()
 
 test('preview build reports malformed credentials without making the app undeployable',()=>{
  const env={...process.env,TOMTOM_API_KEY:'short',VERCEL_ENV:'preview'};
- for(const key of ['HERE_API_KEY','TRUCK_ROUTING_HERE_API_KEY','TRUCK_ROUTING_TOMTOM_API_KEY','DL_RELEASE'])delete env[key];
+ for(const key of ['HERE_API_KEY','HERE_API_KEY2','TRUCK_ROUTING_HERE_API_KEY','TRUCK_ROUTING_TOMTOM_API_KEY','DL_RELEASE'])delete env[key];
  const result=spawnSync(process.execPath,['scripts/check-routing-provider-readiness.mjs'],{cwd:new URL('..',import.meta.url),env,encoding:'utf8'});
  assert.equal(result.status,0);assert.match(result.stderr,/remains fail-closed/i);assert.match(result.stdout,/credential malformed\/too_short/i);
 });
