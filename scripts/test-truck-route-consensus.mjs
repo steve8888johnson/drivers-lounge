@@ -61,6 +61,48 @@ test('provider disagreement fails closed',async()=>{
  assert.ok(result.route.criticalNotices.some(item=>item.code==='providerRouteDisagreement'));
 });
 
+const hereUTurn={code:'violatedAvoidUTurns',severity:'critical',blocking:true};
+const blockedPrimary=()=>makeResult(providers[0].label,{providerRouteId:'first',guidanceEligible:false,notices:[hereUTurn],criticalNotices:[hereUTurn]});
+const alternative=(rank,overrides={})=>({rank,result:makeResult(providers[0].label,{providerRouteId:`alternate-${rank}`,...overrides})});
+
+test('a HERE alternative can only replace the primary after both route audits and TomTom consensus',async()=>{
+ const calls=[];
+ const calculator=async(_,{providers:[provider],includeHereAlternatives})=>{
+  calls.push({id:provider.id,includeHereAlternatives});
+  if(provider.id==='tomtom')return makeResult(provider.label);
+  return{...blockedPrimary(),alternatives:[alternative(2,{durationSeconds:0}),alternative(3)]};
+ };
+ const result=await calculateConsensusTruckRoute({},{calculator,providers,policy:productionPolicy});
+ assert.deepEqual(calls,[{id:'here',includeHereAlternatives:true},{id:'tomtom',includeHereAlternatives:undefined}]);
+ assert.equal(result.route.providerRouteId,'alternate-3');
+ assert.equal(result.crossCheck.status,'aligned');
+ assert.equal(result.crossCheck.selectedPrimaryRank,3);
+ assert.equal(result.route.crossCheck.selectedPrimaryRank,3);
+ assert.equal(result.route.guidanceEligible,true);
+ assert.equal(result.alternatives,undefined);
+});
+
+test('an uncleared alternative or a blocked TomTom result keeps the original U-turn warning and blocks guidance',async()=>{
+ for(const outcome of ['restricted HERE alternative','different corridor','blocked TomTom','TomTom unavailable']){
+  const calculator=async(_,{providers:[provider]})=>{
+   if(provider.id==='here')return{...blockedPrimary(),alternatives:[alternative(2,outcome==='restricted HERE alternative'?{guidanceEligible:false,notices:[hereUTurn],criticalNotices:[hereUTurn]}:outcome==='different corridor'?{steps:[{road:'US-287',geometryIndex:0}]}:{})]};
+   if(outcome==='TomTom unavailable')throw Error('provider unavailable');
+   return makeResult(provider.label,outcome==='blocked TomTom'?{guidanceEligible:false,notices:[hereUTurn],criticalNotices:[hereUTurn]}:{});
+  };
+  const result=await calculateConsensusTruckRoute({},{calculator,providers,policy:productionPolicy});
+  assert.equal(result.route.providerRouteId,'first',outcome);
+  assert.equal(result.route.guidanceEligible,false,outcome);
+  assert.ok(result.route.criticalNotices.some(notice=>notice.code==='violatedAvoidUTurns'),outcome);
+ }
+});
+
+test('the aligned original route is preferred over an alternative',async()=>{
+ const calculator=async(_,{providers:[provider]})=>provider.id==='here'?{...makeResult(provider.label,{providerRouteId:'first'}),alternatives:[alternative(2)]}:makeResult(provider.label);
+ const result=await calculateConsensusTruckRoute({},{calculator,providers,policy:productionPolicy});
+ assert.equal(result.route.providerRouteId,'first');
+ assert.equal(result.crossCheck.status,'aligned');
+});
+
 test('secondary provider outage blocks guidance instead of silently accepting primary',async()=>{
  const calculator=async(input,{providers:selected})=>{if(selected[0].id==='tomtom')throw Object.assign(Error('secondary timeout'),{statusCode:503});return makeResult('HERE Routing API v8');};
  const result=await calculateConsensusTruckRoute({origin:{address:'A'},destination:{address:'B'}},{calculator,providers,policy:previewPolicy});

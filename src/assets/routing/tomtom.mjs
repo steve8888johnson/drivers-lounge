@@ -94,6 +94,7 @@ export function normalizeTomTomRoute(payload,profileInput={}){
   });
  }
  const notices=[];
+ if(steps.some(step=>step.action==='make_uturn'))notices.push(notice('violatedAvoidUTurns','TomTom returned a U-turn maneuver. Guidance is blocked until a route without the maneuver is independently verified.','critical'));
  for(const section of route.sections||[]){
   const sectionType=String(section.sectionType||'').toUpperCase();
   const travelMode=String(section.travelMode||'').toLowerCase();

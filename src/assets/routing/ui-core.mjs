@@ -28,3 +28,9 @@ export function hasBlockingRouteNotice(route){
  if(Array.isArray(route.criticalNotices)&&route.criticalNotices.length)return true;
  return Array.isArray(route.notices)&&route.notices.some(notice=>notice?.blocking===true||String(notice?.severity||'').toLowerCase()==='critical');
 }
+
+export function hasIndependentlyVerifiedGuidance(route){
+ return route?.guidanceEligible===true&&route.crossCheck?.status==='aligned'&&route.crossCheck?.guidanceEligible===true&&!hasBlockingRouteNotice(route);
+}
+
+export const truckRouteConsensusPath='/api/truck-route-consensus';

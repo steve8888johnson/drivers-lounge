@@ -1,6 +1,8 @@
 import test from'node:test';
 import assert from'node:assert/strict';
-import{formatLocalDateTimeInput,hasBlockingRouteNotice,permittedModePresentation}from'../src/assets/routing/ui-core.mjs';
+import{readFileSync}from'node:fs';
+import{runInNewContext}from'node:vm';
+import{formatLocalDateTimeInput,hasBlockingRouteNotice,hasIndependentlyVerifiedGuidance,permittedModePresentation,truckRouteConsensusPath}from'../src/assets/routing/ui-core.mjs';
 
 test('departure datetime keeps the device-local calendar date',()=>{
  const local=new Date(2026,9,19,23,45,0,0);
@@ -24,4 +26,52 @@ test('any blocking or critical route notice prevents guidance independently of p
  assert.equal(hasBlockingRouteNotice({guidanceEligible:true,criticalNotices:[],notices:[{severity:'critical'}]}),true);
  assert.equal(hasBlockingRouteNotice({guidanceEligible:true,criticalNotices:[],notices:[{blocking:true}]}),true);
  assert.equal(hasBlockingRouteNotice({guidanceEligible:true,criticalNotices:[],notices:[{severity:'warning'}]}),false);
+});
+
+test('web guidance requires an explicit aligned dual-provider result and no blocking notices',()=>{
+ const clear={guidanceEligible:true,criticalNotices:[],notices:[],crossCheck:{status:'aligned',guidanceEligible:true}};
+ assert.equal(hasIndependentlyVerifiedGuidance(clear),true);
+ for(const status of['review','blocked','single-provider',undefined])assert.equal(hasIndependentlyVerifiedGuidance({...clear,crossCheck:{status,guidanceEligible:true}}),false);
+ assert.equal(hasIndependentlyVerifiedGuidance({...clear,crossCheck:{status:'aligned',guidanceEligible:false}}),false);
+ assert.equal(hasIndependentlyVerifiedGuidance({...clear,guidanceEligible:false}),false);
+ assert.equal(hasIndependentlyVerifiedGuidance({...clear,notices:[{blocking:true}]}),false);
+ assert.equal(hasIndependentlyVerifiedGuidance({...clear,crossCheck:undefined}),false);
+});
+
+test('navigation requests consensus directly and keeps free, parked-only testing copy',()=>{
+ const app=readFileSync(new URL('../src/assets/routing/app.mjs',import.meta.url),'utf8');
+ const html=readFileSync(new URL('../src/navigation.html',import.meta.url),'utf8');
+ assert.equal(truckRouteConsensusPath,'/api/truck-route-consensus');
+ assert.match(app,/fetch\(truckRouteConsensusPath/);
+ assert.match(app,/dispatchRouteResponse\(document,payload\)/);
+ assert.match(app,/revision!==state\.requestRevision/);
+ assert.doesNotMatch(app,/fetch\(['"]\/api\/truck-route['"]/);
+ assert.doesNotMatch(html,/\$14\.99|Premium Truck Navigation/);
+ assert.match(html,/test route planning while parked/i);
+});
+
+test('the guidance interlock settles after DOM mutations and keeps blocked routes locked',()=>{
+ const script=readFileSync(new URL('../src/assets/routing/guidance-guard.mjs',import.meta.url),'utf8').replaceAll('export function','function');
+ let dirty=false,observe,critical=false;
+ const element=()=>{
+  const attributes=new Map();
+  return{dataset:{},classList:{toggle(){}},addEventListener(){},insertAdjacentElement(){dirty=true;},
+   setAttribute(name,value){attributes.set(name,value);},getAttribute(name){return attributes.get(name)??null;},removeAttribute(name){attributes.delete(name);},
+   get hidden(){return attributes.has('hidden');},set hidden(value){if(value)attributes.set('hidden','');else attributes.delete('hidden');dirty=true;},
+   get disabled(){return attributes.has('disabled');},set disabled(value){if(value)attributes.set('disabled','');else attributes.delete('disabled');dirty=true;}
+  };
+ };
+ const review=element(),notices=element(),start=element(),confirmed=element(),banner=element();
+ const nodes={'#route-review':review,'#route-notices':notices,'#start-guidance':start,'#route-confirmed':confirmed,'#route-interlock-banner':banner};
+ const document={readyState:'complete',querySelector:key=>key.startsWith('#route-notices ')?(critical?notices:null):nodes[key],addEventListener(){}};
+ runInNewContext(script,{document,MutationObserver:class{constructor(callback){observe=callback;}observe(){}},window:{setInterval(){}},queueMicrotask(){},requestAnimationFrame(){}});
+ const drain=()=>{
+  for(let i=0;dirty&&i<8;i++){dirty=false;observe();}
+  assert.equal(dirty,false,'the observer must not keep rewriting attributes it watches');
+ };
+ drain();assert.equal(banner.hidden,true);
+ critical=true;dirty=true;drain();assert.equal(start.disabled,true);assert.equal(confirmed.disabled,true);assert.equal(banner.hidden,false);
+ start.disabled=false;drain();assert.equal(start.disabled,true);
+ critical=false;dirty=true;drain();assert.equal(confirmed.disabled,false);assert.equal(banner.hidden,true);
+ assert.equal(start.disabled,true,'only the planner, not the interlock, may re-enable Start');
 });

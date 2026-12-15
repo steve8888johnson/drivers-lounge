@@ -2,23 +2,25 @@ import{normalizeHereRoute,toHereVehicleParams,validateTruckProfile}from'../src/a
 import{applyCommercialRouteAudit}from'../src/assets/routing/restrictions.mjs';
 import{normalizeTomTomRoute,toTomTomVehicleParams}from'../src/assets/routing/tomtom.mjs';
 import{applyResolvedStopAudit}from'../src/assets/routing/stop-quality.mjs';
+import{selectHereRoutingCredential}from'../src/assets/routing/provider-readiness.mjs';
 
 const send=(res,status,body)=>{res.setHeader('Cache-Control','private, no-store');res.setHeader('Content-Type','application/json');res.statusCode=status;res.end(JSON.stringify(body));};
 const validCoordinate=value=>(typeof value==='number'||(typeof value==='string'&&value.trim()!==''))&&Number.isFinite(Number(value))&&Math.abs(Number(value))<=180;
-const envKey=name=>String(process.env[name]||'').trim();
+const envKey=(env,name)=>String(env[name]||'').trim();
 const providerLabel=id=>id==='tomtom'?'TomTom Routing API v1':'HERE Routing API v8';
 const makeProvider=(id,key)=>key?{id:id==='tomtom'?'tomtom':'here',key:String(key).trim(),label:providerLabel(id)}:null;
 const retryableStatus=status=>[401,403,404,408,425,429].includes(Number(status))||Number(status)>=500;
 const clientStatusForProvider=status=>Number(status)===429?429:retryableStatus(status)?503:422;
 const providerError=(message,{statusCode=503,retryable=false,provider='',providerHttpStatus=0}={})=>Object.assign(Error(message),{statusCode,retryable,provider,providerHttpStatus});
 
-export function providerSequenceFromOptions({provider,apiKey,providers}={}){
+export function providerSequenceFromOptions({provider,apiKey,providers}={},env=process.env){
  if(Array.isArray(providers))return providers.map(item=>makeProvider(item?.id,item?.key)).filter(Boolean);
  if(apiKey!==undefined){const selected=makeProvider(provider==='tomtom'?'tomtom':'here',apiKey);return selected?[selected]:[];}
- if(provider){const id=provider==='tomtom'?'tomtom':'here',key=id==='tomtom'?(envKey('TRUCK_ROUTING_TOMTOM_API_KEY')||envKey('TOMTOM_API_KEY')):(envKey('TRUCK_ROUTING_HERE_API_KEY')||envKey('HERE_API_KEY'));const selected=makeProvider(id,key);return selected?[selected]:[];}
+ const hereKey=selectHereRoutingCredential(env),tomtomKey=envKey(env,'TRUCK_ROUTING_TOMTOM_API_KEY')||envKey(env,'TOMTOM_API_KEY');
+ if(provider){const id=provider==='tomtom'?'tomtom':'here',selected=makeProvider(id,id==='tomtom'?tomtomKey:hereKey);return selected?[selected]:[];}
  const sequence=[];
- const here=makeProvider('here',envKey('TRUCK_ROUTING_HERE_API_KEY')||envKey('HERE_API_KEY'));if(here)sequence.push(here);
- const tomtom=makeProvider('tomtom',envKey('TRUCK_ROUTING_TOMTOM_API_KEY')||envKey('TOMTOM_API_KEY'));if(tomtom)sequence.push(tomtom);
+ const here=makeProvider('here',hereKey);if(here)sequence.push(here);
+ const tomtom=makeProvider('tomtom',tomtomKey);if(tomtom)sequence.push(tomtom);
  return sequence;
 }
 
@@ -127,7 +129,7 @@ async function requestJson(url,provider,fetcher){
  return payload;
 }
 
-async function calculateWithProvider(input,validation,selected,fetcher){
+async function calculateWithProvider(input,validation,selected,fetcher,{includeHereAlternatives=false}={}){
  const[origin,destination]=await Promise.all([resolveTruckStop(input?.origin,selected,fetcher),resolveTruckStop(input?.destination,selected,fetcher)]);
  if(origin.confidence<0.7||destination.confidence<0.7)throw providerError('One stop matched with low confidence. Add a full street address or confirm the map pin before routing.',{statusCode:422,retryable:false,provider:selected.label});
  if(selected.id==='tomtom'){
@@ -136,24 +138,35 @@ async function calculateWithProvider(input,validation,selected,fetcher){
   return{route,origin,destination,profileWarnings:[...validation.warnings,...vehicle.warnings]};
  }
  const url=buildHereRouteURL({origin,destination,profile:validation.profile,departureTime:input?.departureTime},selected.key);
- const route=applyCommercialRouteAudit(normalizeHereRoute(await requestJson(url,selected,fetcher),validation.profile),validation.profile);
- return{route,origin,destination,profileWarnings:validation.warnings};
+ const payload=await requestJson(url,selected,fetcher);
+ const candidate=index=>applyCommercialRouteAudit(normalizeHereRoute(payload,validation.profile,index),validation.profile);
+ const result={route:candidate(0),origin,destination,profileWarnings:validation.warnings};
+ if(includeHereAlternatives){
+  const alternatives=[];
+  // HERE was already asked for at most two alternatives. Do not make extra provider calls.
+  for(let index=1;index<Math.min(payload.routes.length,3);index++){
+   try{alternatives.push({rank:index+1,route:candidate(index)});}catch{/* Malformed alternatives cannot enter the cross-check. */}
+  }
+  return{...result,alternatives};
+ }
+ return result;
 }
 
-export async function calculateTruckRoute(input,{fetcher=fetch,apiKey,provider,providers}={}){
+export async function calculateTruckRoute(input,{fetcher=fetch,apiKey,provider,providers,includeHereAlternatives=false}={}){
  const validation=validateTruckProfile(input?.profile);if(!validation.ready)throw Object.assign(Error(validation.errors[0]),{statusCode:422,retryable:false});
  const sequence=providerSequenceFromOptions({provider,apiKey,providers});if(!sequence.length)throw Object.assign(Error('Commercial truck routing is not configured yet.'),{statusCode:503,retryable:false});
  const failures=[];
  for(let index=0;index<sequence.length;index++){
   const selected=sequence[index];
   try{
-   const result=await calculateWithProvider(input,validation,selected,fetcher);
+   const {alternatives,...result}=await calculateWithProvider(input,validation,selected,fetcher,{includeHereAlternatives});
    if(failures.length){
     const primary=failures.map(item=>item.provider).filter(Boolean).join(', ')||'Primary provider';
     result.profileWarnings.unshift(`${primary} was unavailable, so ${selected.label} produced this route candidate. Review all fallback limitations before guidance.`);
     result.route.providerFallback={used:true,failedProviders:failures.map(item=>({provider:item.provider,status:item.providerHttpStatus||0,reason:item.message})),selected:selected.label};
    }
-   return applyResolvedStopAudit(result);
+   const audited=applyResolvedStopAudit(result);
+   return alternatives?{...audited,alternatives:alternatives.map(({rank,route})=>({rank,result:applyResolvedStopAudit({...result,route})}))}:audited;
   }catch(error){
    const hasFallback=index<sequence.length-1;
    if(hasFallback&&error?.retryable===true){failures.push({provider:error.provider||selected.label,providerHttpStatus:error.providerHttpStatus||0,message:String(error.message||'Provider unavailable')});continue;}

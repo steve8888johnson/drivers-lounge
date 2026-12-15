@@ -122,8 +122,8 @@ const safeNotice=notice=>{
  return{code,title,providerSeverity,severity:blocking?'critical':'info',blocking};
 };
 
-export function normalizeHereRoute(payload,profileInput={}){
- const route=payload?.routes?.[0];if(!route)throw new Error('The commercial routing provider returned no route.');
+export function normalizeHereRoute(payload,profileInput={},routeIndex=0){
+ const route=payload?.routes?.[routeIndex];if(!route)throw new Error('The commercial routing provider returned no route.');
  const geometry=[],steps=[],notices=[...(payload.notices||[]).map(safeNotice)];let distanceMeters=0,durationSeconds=0,baseDurationSeconds=0;
  for(const section of route.sections||[]){
   const decoded=decodeFlexiblePolyline(section.polyline),sectionPoints=decoded.points.map(point=>[point[0],point[1]]);
@@ -143,6 +143,9 @@ export function normalizeHereRoute(payload,profileInput={}){
   }
  }
  if(geometry.length<2)throw new Error('The provider route has no usable geometry.');
+ if(steps.some(step=>/^uTurn$/i.test(step.action))&&!notices.some(notice=>notice.code==='violatedAvoidUTurns')){
+  notices.push(safeNotice({code:'violatedAvoidUTurns',title:'HERE returned a U-turn maneuver even though it was asked to avoid U-turns.'}));
+ }
  const critical=notices.filter(item=>item.severity==='critical');
  return{
   schema:'dl-commercial-route/v1',provider:'HERE Routing API v8',providerRouteId:String(route.id||''),routeClass:'commercial-restriction-aware',

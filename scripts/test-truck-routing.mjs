@@ -1,7 +1,9 @@
 import test from'node:test';import assert from'node:assert/strict';
-import{decodeFlexiblePolyline,normalizeHereRoute,normalizeTruckProfile,toHereVehicleParams,validateTruckProfile}from'../src/assets/routing/core.mjs';
+import{decodeFlexiblePolyline,distanceMeters,normalizeHereRoute,normalizeTruckProfile,toHereVehicleParams,validateTruckProfile}from'../src/assets/routing/core.mjs';
 import{normalizeTomTomRoute,toTomTomVehicleParams}from'../src/assets/routing/tomtom.mjs';
 import{buildHereRouteURL,buildTomTomRouteURL,calculateTruckRoute,resolveTruckStop}from'../api/truck-route.mjs';
+import{calculateConsensusTruckRoute}from'../api/truck-route-consensus.mjs';
+import{readRoutingPolicy}from'../src/assets/routing/routing-policy.mjs';
 
 const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 function encUnsigned(value){let output='';do{let chunk=value&31;value=Math.floor(value/32);if(value)chunk|=32;output+=alphabet[chunk]}while(value);return output}
@@ -19,6 +21,14 @@ test('truck profile normalizes and converts HERE provider units',()=>{const norm
 test('TomTom fallback profile converts dimensions, axle count and hazmat',()=>{const result=toTomTomVehicleParams({...profile,hazmatCategories:['flammable']});assert.equal(result.params.vehicleWeight,String(Math.round(78000*0.45359237)));assert.equal(result.params.vehicleNumberOfAxles,'5');assert.equal(result.params.vehicleCommercial,'true');assert.equal(result.params.vehicleLength,'21.95');assert.equal(result.params.vehicleWidth,'2.59');assert.equal(result.params.vehicleHeight,'4.11');assert.deepEqual(result.loadTypes,['USHazmatClass3']);assert.ok(Number(result.params.vehicleAxleWeight)>0);assert.ok(result.warnings.length>=2)});
 
 test('permitted loads are blocked from automatic truck routing',()=>{const validation=validateTruckProfile({...profile,permittedLoad:true});assert.equal(validation.ready,false);assert.match(validation.errors.join(' '),/issued-permit workflow/i)});
+
+test('a TomTom U-turn maneuver cannot independently clear a HERE route',()=>{
+ const payload=structuredClone(tomtomPayload);
+ payload.routes[0].guidance.instructions[1].maneuver='MAKE_UTURN';
+ const route=normalizeTomTomRoute(payload,profile);
+ assert.equal(route.guidanceEligible,false);
+ assert.deepEqual(route.criticalNotices.map(item=>item.code),['violatedAvoidUTurns']);
+});
 
 test('standard routing fails closed above conservative legal-size and weight baselines',()=>{
  for(const unsafe of[
@@ -39,6 +49,63 @@ test('flexible polyline round trips route points',()=>{const decoded=decodeFlexi
 test('HERE response normalizes into guidance route',()=>{const route=normalizeHereRoute(herePayload,profile);assert.equal(route.provider,'HERE Routing API v8');assert.equal(route.routeClass,'commercial-restriction-aware');assert.equal(route.guidanceEligible,true);assert.equal(route.geometry.length,3);assert.equal(route.steps[1].instruction,'Turn right onto I-30');assert.equal(route.distanceMeters,12345)});
 
 test('critical HERE provider notice blocks guidance',()=>{const payload=structuredClone(herePayload);payload.routes[0].sections[0].notices=[{code:'violatedVehicleRestriction',title:'Vehicle restriction violated',severity:'critical'}];const route=normalizeHereRoute(payload,profile);assert.equal(route.guidanceEligible,false);assert.equal(route.criticalNotices.length,1)});
+
+test('a HERE U-turn action blocks guidance even if the provider omitted its notice',()=>{
+ const payload=structuredClone(herePayload);
+ payload.routes[0].sections[0].turnByTurnActions[1]={action:'uTurn',offset:1,length:11845,duration:860};
+ const route=normalizeHereRoute(payload,profile);
+ assert.equal(route.guidanceEligible,false);
+ assert.deepEqual(route.criticalNotices.map(item=>item.code),['violatedAvoidUTurns']);
+});
+
+test('HERE alternatives share the stop audit and require no further provider requests',async()=>{
+ const payload=structuredClone(herePayload);
+ payload.routes[0].sections[0].notices=[{code:'violatedAvoidUTurns',severity:'critical'}];
+ payload.routes.push({id:'malformed',sections:[{polyline:'bad'}]},{...structuredClone(herePayload.routes[0]),id:'clean-alternate'});
+ let calls=0;
+ const fetcher=async()=>{calls++;return new Response(JSON.stringify(payload));};
+ const input={origin:{lat:points[0][0],lng:points[0][1]},destination:{lat:points[2][0],lng:points[2][1]},profile};
+ const result=await calculateTruckRoute(input,{fetcher,apiKey:'test-key',includeHereAlternatives:true});
+ assert.equal(calls,1);
+ assert.equal(result.route.guidanceEligible,false);
+ assert.deepEqual(result.alternatives.map(item=>item.rank),[3]);
+ assert.equal(result.alternatives[0].result.route.providerRouteId,'clean-alternate');
+ assert.equal(result.alternatives[0].result.stopAudit.status,'clear');
+ assert.equal(result.alternatives[0].result.route.guidanceEligible,true);
+ const primaryOnly=await calculateTruckRoute(input,{fetcher,apiKey:'test-key'});
+ assert.equal('alternatives'in primaryOnly,false);
+});
+
+test('a HERE response-level violation also blocks its alternatives',()=>{
+ const payload=structuredClone(herePayload);
+ payload.routes.push(structuredClone(payload.routes[0]));
+ payload.notices=[{code:'violatedTurnRestriction',severity:'critical'}];
+ assert.equal(normalizeHereRoute(payload,profile,1).guidanceEligible,false);
+});
+
+test('provider adapters and production consensus select an audited alternative using only two route requests',async()=>{
+ const length=Math.round(distanceMeters(points[0],points[1])+distanceMeters(points[1],points[2]));
+ const [here,tomtom]=[structuredClone(herePayload),structuredClone(tomtomPayload)];
+ const section=here.routes[0].sections[0];
+ section.travelSummary={length,duration:2700};
+ for(const action of section.turnByTurnActions)action.nextRoad={name:[{value:'I-30'}]};
+ here.routes.push({...structuredClone(here.routes[0]),id:'aligned-alternative'});
+ section.turnByTurnActions[1].action='uTurn';
+ tomtom.routes[0].summary={lengthInMeters:length,travelTimeInSeconds:2700};
+ const calls=[];
+ const fetcher=async url=>{calls.push(url.hostname);return new Response(JSON.stringify(url.hostname==='router.hereapi.com'?here:tomtom));};
+ const input={origin:{lat:points[0][0],lng:points[0][1]},destination:{lat:points[2][0],lng:points[2][1]},profile};
+ const providers=[{id:'here',label:'HERE Routing API v8',key:'test-here-key'},{id:'tomtom',label:'TomTom Routing API v1',key:'test-tomtom-key'}];
+ const calculator=(request,options)=>calculateTruckRoute(request,{...options,fetcher});
+ const result=await calculateConsensusTruckRoute(input,{providers,calculator,policy:readRoutingPolicy({VERCEL_ENV:'production'})});
+ assert.deepEqual(calls,['router.hereapi.com','api.tomtom.com']);
+ assert.equal(result.route.providerRouteId,'aligned-alternative');
+ assert.equal(result.crossCheck.selectedPrimaryRank,2);
+ assert.equal(result.route.guidanceEligible,true);
+ assert.equal(result.stopAudit.status,'clear');
+ assert.equal(result.route.criticalNotices.length,0);
+ assert.equal(JSON.stringify(result).includes('test-here-key'),false);
+});
 
 test('HERE legal-violation notice blocks guidance even when provider severity is informational',()=>{const payload=structuredClone(herePayload);payload.routes[0].sections[0].notices=[{code:'violatedAdminWideVehicleRestriction',title:'Violated admin-wide vehicle restriction.',severity:'info'}];const route=normalizeHereRoute(payload,profile);assert.equal(route.guidanceEligible,false);assert.equal(route.criticalNotices.length,1);assert.equal(route.criticalNotices[0].providerSeverity,'info');assert.equal(route.criticalNotices[0].blocking,true)});
 
