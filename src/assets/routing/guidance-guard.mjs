@@ -18,14 +18,17 @@ export function enforceGuidanceInterlock(){
   const review=$('#route-review'),button=$('#start-guidance'),confirmed=$('#route-confirmed');if(!button)return false;
   const blocked=hasCriticalNoticeInReview(),banner=ensureBanner(review);
   review?.classList.toggle('guidance-blocked',blocked);if(review)review.dataset.guidanceBlocked=blocked?'true':'false';
-  if(banner)banner.hidden=!blocked;
+  // Reassigning a reflected boolean can notify our own observer even if the
+  // value is unchanged. Make the writes idempotent so keyboard events can run.
+  if(banner&&banner.hidden!==!blocked)banner.hidden=!blocked;
   button.dataset.safetyInterlock=blocked?'blocked':'clear';
   if(blocked){
-   button.disabled=true;button.setAttribute('aria-disabled','true');button.title='Resolve every critical route notice and calculate a fresh route before guidance.';
-   if(confirmed){confirmed.checked=false;confirmed.disabled=true;confirmed.setAttribute('aria-disabled','true');confirmed.title='Critical route notices must be resolved before this review can be confirmed.';}
+   if(!button.disabled)button.disabled=true;
+   button.setAttribute('aria-disabled','true');button.title='Resolve every critical route notice and calculate a fresh route before guidance.';
+   if(confirmed){confirmed.checked=false;if(!confirmed.disabled)confirmed.disabled=true;confirmed.setAttribute('aria-disabled','true');confirmed.title='Critical route notices must be resolved before this review can be confirmed.';}
   }else{
    button.removeAttribute('aria-disabled');button.removeAttribute('title');
-   if(confirmed){confirmed.disabled=false;confirmed.removeAttribute('aria-disabled');confirmed.removeAttribute('title');}
+   if(confirmed){if(confirmed.disabled)confirmed.disabled=false;confirmed.removeAttribute('aria-disabled');confirmed.removeAttribute('title');}
   }
   return blocked;
  }finally{enforcing=false;}

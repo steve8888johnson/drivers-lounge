@@ -1,6 +1,7 @@
 import test from'node:test';
 import assert from'node:assert/strict';
 import{readFileSync}from'node:fs';
+import{runInNewContext}from'node:vm';
 import{formatLocalDateTimeInput,hasBlockingRouteNotice,hasIndependentlyVerifiedGuidance,permittedModePresentation,truckRouteConsensusPath}from'../src/assets/routing/ui-core.mjs';
 
 test('departure datetime keeps the device-local calendar date',()=>{
@@ -47,4 +48,30 @@ test('navigation requests consensus directly and keeps free, parked-only testing
  assert.doesNotMatch(app,/fetch\(['"]\/api\/truck-route['"]/);
  assert.doesNotMatch(html,/\$14\.99|Premium Truck Navigation/);
  assert.match(html,/test route planning while parked/i);
+});
+
+test('the guidance interlock settles after DOM mutations and keeps blocked routes locked',()=>{
+ const script=readFileSync(new URL('../src/assets/routing/guidance-guard.mjs',import.meta.url),'utf8').replaceAll('export function','function');
+ let dirty=false,observe,critical=false;
+ const element=()=>{
+  const attributes=new Map();
+  return{dataset:{},classList:{toggle(){}},addEventListener(){},insertAdjacentElement(){dirty=true;},
+   setAttribute(name,value){attributes.set(name,value);},getAttribute(name){return attributes.get(name)??null;},removeAttribute(name){attributes.delete(name);},
+   get hidden(){return attributes.has('hidden');},set hidden(value){if(value)attributes.set('hidden','');else attributes.delete('hidden');dirty=true;},
+   get disabled(){return attributes.has('disabled');},set disabled(value){if(value)attributes.set('disabled','');else attributes.delete('disabled');dirty=true;}
+  };
+ };
+ const review=element(),notices=element(),start=element(),confirmed=element(),banner=element();
+ const nodes={'#route-review':review,'#route-notices':notices,'#start-guidance':start,'#route-confirmed':confirmed,'#route-interlock-banner':banner};
+ const document={readyState:'complete',querySelector:key=>key.startsWith('#route-notices ')?(critical?notices:null):nodes[key],addEventListener(){}};
+ runInNewContext(script,{document,MutationObserver:class{constructor(callback){observe=callback;}observe(){}},window:{setInterval(){}},queueMicrotask(){},requestAnimationFrame(){}});
+ const drain=()=>{
+  for(let i=0;dirty&&i<8;i++){dirty=false;observe();}
+  assert.equal(dirty,false,'the observer must not keep rewriting attributes it watches');
+ };
+ drain();assert.equal(banner.hidden,true);
+ critical=true;dirty=true;drain();assert.equal(start.disabled,true);assert.equal(confirmed.disabled,true);assert.equal(banner.hidden,false);
+ start.disabled=false;drain();assert.equal(start.disabled,true);
+ critical=false;dirty=true;drain();assert.equal(confirmed.disabled,false);assert.equal(banner.hidden,true);
+ assert.equal(start.disabled,true,'only the planner, not the interlock, may re-enable Start');
 });
