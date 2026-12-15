@@ -1,6 +1,7 @@
 import test from'node:test';
 import assert from'node:assert/strict';
-import{formatLocalDateTimeInput,hasBlockingRouteNotice,permittedModePresentation}from'../src/assets/routing/ui-core.mjs';
+import{readFileSync}from'node:fs';
+import{formatLocalDateTimeInput,hasBlockingRouteNotice,hasIndependentlyVerifiedGuidance,permittedModePresentation,truckRouteConsensusPath}from'../src/assets/routing/ui-core.mjs';
 
 test('departure datetime keeps the device-local calendar date',()=>{
  const local=new Date(2026,9,19,23,45,0,0);
@@ -24,4 +25,26 @@ test('any blocking or critical route notice prevents guidance independently of p
  assert.equal(hasBlockingRouteNotice({guidanceEligible:true,criticalNotices:[],notices:[{severity:'critical'}]}),true);
  assert.equal(hasBlockingRouteNotice({guidanceEligible:true,criticalNotices:[],notices:[{blocking:true}]}),true);
  assert.equal(hasBlockingRouteNotice({guidanceEligible:true,criticalNotices:[],notices:[{severity:'warning'}]}),false);
+});
+
+test('web guidance requires an explicit aligned dual-provider result and no blocking notices',()=>{
+ const clear={guidanceEligible:true,criticalNotices:[],notices:[],crossCheck:{status:'aligned',guidanceEligible:true}};
+ assert.equal(hasIndependentlyVerifiedGuidance(clear),true);
+ for(const status of['review','blocked','single-provider',undefined])assert.equal(hasIndependentlyVerifiedGuidance({...clear,crossCheck:{status,guidanceEligible:true}}),false);
+ assert.equal(hasIndependentlyVerifiedGuidance({...clear,crossCheck:{status:'aligned',guidanceEligible:false}}),false);
+ assert.equal(hasIndependentlyVerifiedGuidance({...clear,guidanceEligible:false}),false);
+ assert.equal(hasIndependentlyVerifiedGuidance({...clear,notices:[{blocking:true}]}),false);
+ assert.equal(hasIndependentlyVerifiedGuidance({...clear,crossCheck:undefined}),false);
+});
+
+test('navigation requests consensus directly and keeps free, parked-only testing copy',()=>{
+ const app=readFileSync(new URL('../src/assets/routing/app.mjs',import.meta.url),'utf8');
+ const html=readFileSync(new URL('../src/navigation.html',import.meta.url),'utf8');
+ assert.equal(truckRouteConsensusPath,'/api/truck-route-consensus');
+ assert.match(app,/fetch\(truckRouteConsensusPath/);
+ assert.match(app,/dispatchRouteResponse\(document,payload\)/);
+ assert.match(app,/revision!==state\.requestRevision/);
+ assert.doesNotMatch(app,/fetch\(['"]\/api\/truck-route['"]/);
+ assert.doesNotMatch(html,/\$14\.99|Premium Truck Navigation/);
+ assert.match(html,/test route planning while parked/i);
 });
