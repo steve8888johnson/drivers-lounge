@@ -1,4 +1,4 @@
-import{candidateDiagnostics}from'../src/assets/routing/candidate-diagnostics.mjs';
+import{accessReview,candidateDiagnostics}from'../src/assets/routing/candidate-diagnostics.mjs';
 import{alternateLimit,calculateTruckRoute,providerSequenceFromOptions}from'./truck-route.mjs';
 import{applyRouteConsensus}from'../src/assets/routing/route-consensus.mjs';
 import{applyRouteIntegrityAudit}from'../src/assets/routing/route-integrity.mjs';
@@ -92,6 +92,10 @@ export async function calculateConsensusTruckRoute(input,{calculator=calculateTr
     break pairs;
    }
   }
+ }
+ if(result.crossCheck.status!=='aligned'){
+  const hint=accessReview(primary,secondary);
+  if(hint)result.crossCheck.accessReview=hint;
  }
  if(diagnostics)result.previewDiagnostics=diagnostics;
  result.crossCheck.pairEvidence=pairEvidence;

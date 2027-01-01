@@ -42,3 +42,11 @@ test('parked review reports measured differences without filling missing values 
  assert.match(view.bodyExtra,/15.2%/);
  assert.equal(crossCheckPresentation({status:'blocked'}).bodyExtra,'');
 });
+
+test('locked review distinguishes first-pair measures from the total comparisons',()=>{
+ const view=crossCheckPresentation({status:'blocked',metrics:{durationDeltaPct:37.7,maxSeparationMeters:700},pairEvidence:[{status:'blocked'},{status:'ineligible'},{status:'review'}]});
+ assert.match(view.bodyExtra,/37.7%/);
+ assert.match(view.bodyExtra,/700 m/);
+ assert.match(view.bodyExtra,/None of 3 route pairs passed/);
+ assert.equal(view.badge,'Guidance locked');
+});

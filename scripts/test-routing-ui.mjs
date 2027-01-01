@@ -2,7 +2,7 @@ import test from'node:test';
 import assert from'node:assert/strict';
 import{readFileSync}from'node:fs';
 import{runInNewContext}from'node:vm';
-import{formatLocalDateTimeInput,hasBlockingRouteNotice,hasIndependentlyVerifiedGuidance,permittedModePresentation,truckRouteConsensusPath}from'../src/assets/routing/ui-core.mjs';
+import{reviewArrival,formatLocalDateTimeInput,hasBlockingRouteNotice,hasIndependentlyVerifiedGuidance,permittedModePresentation,truckRouteConsensusPath}from'../src/assets/routing/ui-core.mjs';
 
 import{attachRouteSafetyRecord}from'../src/assets/routing/route-safety-record.mjs';
 import{confirmDeparture}from'../src/assets/routing/departure-guard.mjs';
@@ -171,4 +171,13 @@ test('parked review explains secondary-only blockers and rejects contradictory c
  route.crossCheck.flags.push('geometry');
  assert.match(reviewPresentation(route).message,/paths/);
  assert.equal(reviewPresentation(route).showSteps,false);
+});
+
+test('scheduled arrival starts at the chosen departure and shows the date across midnight',()=>{
+ const now=new Date(2027,0,1,10,0).getTime();
+ const departure=new Date(2027,0,2,23,45).toISOString();
+ assert.equal(reviewArrival(departure,1800,now),new Date(2027,0,3,0,15).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}));
+ assert.equal(reviewArrival(null,3600,now),new Date(2027,0,1,11,0).toLocaleString([],{hour:'numeric',minute:'2-digit'}));
+ assert.equal(reviewArrival('invalid',600,now),'—');
+ assert.equal(reviewArrival(departure,-1,now),'—');
 });

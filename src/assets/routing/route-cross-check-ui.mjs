@@ -20,6 +20,12 @@ export function crossCheckPresentation(crossCheck={}){
  const differences=[];
  if(Number.isFinite(metrics.distanceDeltaPct))differences.push('Distance difference '+rounded(metrics.distanceDeltaPct)+'%');
  if(Number.isFinite(metrics.roadNameOverlapPct))differences.push('Named-road overlap '+rounded(metrics.roadNameOverlapPct)+'%');
+ if(Number.isFinite(metrics.durationDeltaPct))differences.push('Time difference '+rounded(metrics.durationDeltaPct)+'%');
+ if(Number.isFinite(metrics.maxSeparationMeters))differences.push('Largest sampled gap '+Math.round(metrics.maxSeparationMeters).toLocaleString()+' m');
+ const pairs=crossCheck?.pairEvidence;
+ if(Array.isArray(pairs)&&pairs.length>1&&pairs.every(p=>['blocked','review','ineligible'].includes(p?.status))){
+  differences.push('None of '+pairs.length+' route pairs passed');
+ }
  const detail=differences.length?' '+differences.join('. ')+'.':'';
  if(status==='review')return{tone:'bad',eyebrow:'INDEPENDENT ROUTE CHECK',title:'Provider disagreement requires parked review',body:String(crossCheck?.reasons?.[0]||'The professional route candidates differ enough that unattended guidance is blocked.'),bodyExtra:detail,badge:'Guidance locked'};
  if(status==='blocked')return{tone:'bad',eyebrow:'INDEPENDENT ROUTE CHECK',title:'Independent route verification failed',body:String(crossCheck?.reasons?.[0]||crossCheck?.secondaryError||'A provider returned a critical restriction, disagreement or unavailable verification result.'),bodyExtra:detail,badge:'Guidance locked'};

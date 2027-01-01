@@ -56,16 +56,37 @@ export function hasIndependentlyVerifiedGuidance(route,now=Date.now()){
 
 export const truckRouteConsensusPath='/api/truck-route-consensus';
 
+export function reviewArrival(departure,durationSeconds,now=Date.now()){
+ const start=departure?Date.parse(departure):now;
+ if(!Number.isFinite(start)||!Number.isFinite(durationSeconds)||durationSeconds<0)return '—';
+ const arrival=new Date(start+durationSeconds*1000);
+ if(!Number.isFinite(arrival.getTime()))return '—';
+ const sameDay=arrival.toDateString()===new Date(now).toDateString();
+ return arrival.toLocaleString([],{...sameDay?{}:{month:'short',day:'numeric'},hour:'numeric',minute:'2-digit'});
+}
+
+function stopHint(labels){
+ if(!Array.isArray(labels))return '';
+ if(labels.includes('origin')&&labels.includes('destination'))return 'both stops';
+ if(labels.includes('origin'))return 'the origin';
+ if(labels.includes('destination'))return 'the destination';
+ return '';
+}
+
 export function reviewPresentation(route){
  const verified=hasIndependentlyVerifiedGuidance(route);
  const codes=new Set([...(route?.notices||[]),...(route?.criticalNotices||[])].map(n=>n?.code));
  const secondaryCodes=route?.crossCheck?.secondary?.criticalNoticeCodes;
  if(Array.isArray(secondaryCodes))for(const code of secondaryCodes)codes.add(code);
  let message='Guidance locked. The dashed line is for parked review only. Check the notices before recalculating.';
- if(codes.has('violatedAvoidUTurns')){
-  message='Guidance locked. A U-turn was flagged. While parked, confirm the truck entrance with the facility before recalculating.';
- }else if(codes.has('violatedVehicleRestriction')||codes.has('violatedBlockedRoad')||codes.has('officialCommercialRoadProhibition')){
-  message='Guidance locked. A restriction or closure was flagged. Check the restriction with the road authority before recalculating.';
+ const access=route?.crossCheck?.accessReview;
+ const restriction=stopHint(access?.restrictions),turn=stopHint(access?.uTurns);
+ if(codes.has('violatedVehicleRestriction')||codes.has('violatedBlockedRoad')||codes.has('officialCommercialRoadProhibition')){
+  message=restriction?'Guidance locked. A restriction was flagged near '+restriction+'. Confirm commercial access with the road authority before recalculating.':
+   'Guidance locked. A restriction or closure was flagged. Check the restriction with the road authority before recalculating.';
+ }else if(codes.has('violatedAvoidUTurns')){
+  message=turn?'Guidance locked. U-turn risk near '+turn+'. While parked, confirm truck access with the facility before recalculating.':
+   'Guidance locked. A U-turn was flagged. While parked, confirm the truck entrance with the facility before recalculating.';
  }else if(codes.has('secondaryProviderUnavailable')){
   message='Guidance locked. Independent verification is unavailable. Retry while parked when both providers are available.';
  }else if(route?.crossCheck?.status==='review'||route?.crossCheck?.status==='blocked'){

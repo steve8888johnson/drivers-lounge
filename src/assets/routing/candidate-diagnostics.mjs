@@ -11,7 +11,7 @@ function roadAt(steps,index){
  }
  return road;
 }
-function summarize({rank,result}){
+function summarize({rank,result},issuesOnly=false){
  const {geometry=[],steps=[],criticalNotices=[],distanceMeters:length,durationSeconds:time}=result.route;
  const start=geometry[0],end=geometry.at(-1);
  const issues=[];
@@ -28,6 +28,7 @@ function summarize({rank,result}){
   }
   mark(item.code,item.geometryIndex,item.road);
  }
+ if(issuesOnly===true)return{issues};
  // Unordered street inventory with numbered road references and the
  // endpoints of the longest named leg. No step-by-step directions.
  const roads=new Map();
@@ -60,5 +61,25 @@ function furthest(source,target){
 }
 export function candidateDiagnostics(here,tomtom){
  const a=here[0].result.route,b=tomtom[0].result.route;
- return{here:here.map(summarize),tomtom:tomtom.map(summarize),firstPairGaps:[furthest(a,b),furthest(b,a)]};
+ return{here:here.map(c=>summarize(c)),tomtom:tomtom.map(c=>summarize(c)),firstPairGaps:[furthest(a,b),furthest(b,a)]};
+}
+
+// A parked-review hint about the displayed pair only. Use straight-line
+// distances to both endpoints. Never infer an entrance, change the route
+// or expose a discarded route's coordinates to the client.
+export function accessReview(first,second){
+ const uTurns=new Set(),restrictions=new Set();
+ for(const result of [first,second]){
+  const {issues}=summarize({rank:1,result},true);
+  for(const issue of issues){
+   const {code,fromStart,fromEnd}=issue;
+   const group=code==='violatedAvoidUTurns'?uTurns:
+    ['violatedVehicleRestriction','violatedBlockedRoad','officialCommercialRoadProhibition'].includes(code)?restrictions:null;
+   if(!group||!Number.isFinite(fromStart)||!Number.isFinite(fromEnd))continue;
+   if(fromStart<=500&&fromEnd>500)group.add('origin');
+   if(fromEnd<=500&&fromStart>500)group.add('destination');
+  }
+ }
+ if(!uTurns.size&&!restrictions.size)return undefined;
+ return{uTurns:[...uTurns],restrictions:[...restrictions]};
 }

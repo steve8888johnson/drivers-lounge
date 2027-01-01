@@ -190,3 +190,22 @@ test('preview checks late alternatives without trusting client limits or skippin
   else assert.equal(route.safetyRecord.decision,'blocked');
  }
 });
+
+test('parked review locates restrictions and U-turns on the displayed pair, never promoting it',async()=>{
+ const {reviewPresentation}=await import('../src/assets/routing/ui-core.mjs');
+ const blocked=(p,i,code)=>{
+  const notice={code,severity:'critical',blocking:true,geometryIndex:i};
+  return makeResult(p.label,{guidanceEligible:false,criticalNotices:[notice],notices:[notice]});
+ };
+ for(const [a,b,text] of [[0,19,/both stops/],[1,19,/the destination/],[0,15,/the origin/],[10,10,/A U-turn was flagged/],[undefined,undefined,/A U-turn was flagged/]]){
+  const calculator=async(_,{providers:[p]})=>blocked(p,p.id==='here'?a:b,hereUTurn.code);
+  const {route}=await calculateConsensusTruckRoute({},{calculator,providers,policy:previewPolicy});
+  assert.match(reviewPresentation(route).message,text);
+  assert.equal(reviewPresentation(route).showSteps,false);
+  assert.equal(route.safetyRecord.decision,'blocked');
+  assert.doesNotMatch(JSON.stringify(route.crossCheck.accessReview||{}),/location|geometry|latitude|longitude/);
+ }
+ const calculator=async(_,{providers:[p]})=>p.id==='here'?blocked(p,0,'violatedVehicleRestriction'):blocked(p,19,hereUTurn.code);
+ const {route}=await calculateConsensusTruckRoute({},{calculator,providers,policy:previewPolicy});
+ assert.match(reviewPresentation(route).message,/restriction.*origin/);
+});

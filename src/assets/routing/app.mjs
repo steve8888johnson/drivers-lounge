@@ -7,7 +7,7 @@ import{
   validateTruckProfile
 }from'./core.mjs';
 import{confirmDeparture}from'./departure-guard.mjs';
-import{setReviewedRoute,currentVerification,reviewPresentation,formatLocalDateTimeInput,hasIndependentlyVerifiedGuidance,permittedModePresentation,truckRouteConsensusPath}from'./ui-core.mjs';
+import{reviewArrival,setReviewedRoute,currentVerification,reviewPresentation,formatLocalDateTimeInput,hasIndependentlyVerifiedGuidance,permittedModePresentation,truckRouteConsensusPath}from'./ui-core.mjs';
 import{dispatchRouteResponse,transformTruckRouteRequest}from'./route-stop-adapter.mjs';
 
 if(!document.querySelector('link[data-routing-polish]')){
@@ -170,16 +170,16 @@ function drawRoute(){
 function addNotice(container,message,tone=''){
  const div=document.createElement('div');div.className=`route-notice ${tone}`.trim();div.textContent=message;container.append(div);
 }
-function renderReview(result){
+function renderReview(result,departureTime){
  state.route=result.route;state.origin=result.origin;state.destination=result.destination;drawRoute();
  const view=reviewPresentation(state.route);
  $('#provider-name').className='status-chip '+view.badge;
  $('#route-review h2').textContent=view.heading;
  const details=$('#maneuver-list').closest('details');
  details.open=false;details.hidden=!view.showSteps;
- const summary=routeSummary(state.route);$('#review-distance').textContent=`${summary.miles} mi`;$('#review-duration').textContent=formatDuration(state.route.durationSeconds);$('#review-arrival').textContent=new Date(Date.now()+state.route.durationSeconds*1000).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});$('#provider-name').textContent=state.route.provider||'Commercial provider';
+ const summary=routeSummary(state.route);$('#review-distance').textContent=`${summary.miles} mi`;$('#review-duration').textContent=formatDuration(state.route.durationSeconds);$('#review-arrival').textContent=reviewArrival(departureTime,state.route.durationSeconds);$('#provider-name').textContent=state.route.provider||'Commercial provider';
  const stops=$('#resolved-stops');stops.replaceChildren();for(const[type,stop]of[['origin',state.origin],['destination',state.destination]]){const row=document.createElement('div');row.className=`resolved-stop ${type}`;const badge=document.createElement('b');badge.textContent=type==='origin'?'A':'B';const copy=document.createElement('span'),strong=document.createElement('strong'),small=document.createElement('small');strong.textContent=stop.label;small.textContent=`${stop.resultType||'location'} · confidence ${Math.round(Number(stop.confidence||1)*100)}%`;copy.append(strong,small);row.append(badge,copy);stops.append(row);}
- const noticeBox=$('#route-notices');noticeBox.className='notice-list';noticeBox.replaceChildren();for(const warning of result.profileWarnings||[])addNotice(noticeBox,warning,'warning');if(!state.route.notices.length)addNotice(noticeBox,'No provider notices were returned. This does not guarantee every restriction or temporary condition is known.');for(const notice of state.route.notices)addNotice(noticeBox,`${notice.title}${notice.code?` (${notice.code})`:''}`,notice.severity==='critical'||notice.blocking===true?'critical':'warning');
+ const noticeBox=$('#route-notices');noticeBox.className='notice-list';noticeBox.replaceChildren();if(view.message)addNotice(noticeBox,view.message,'critical');for(const warning of result.profileWarnings||[])addNotice(noticeBox,warning,'warning');if(!state.route.notices.length)addNotice(noticeBox,'No provider notices were returned. This does not guarantee every restriction or temporary condition is known.');for(const notice of state.route.notices)addNotice(noticeBox,`${notice.title}${notice.code?` (${notice.code})`:''}`,notice.severity==='critical'||notice.blocking===true?'critical':'warning');
  const list=$('#maneuver-list');list.replaceChildren();for(const step of view.showSteps?state.route.steps:[]){const li=document.createElement('li'),copy=document.createElement('span'),strong=document.createElement('strong'),small=document.createElement('small'),distance=document.createElement('b');strong.textContent=step.instruction||'Continue';small.textContent=step.road||step.direction||'Road name unavailable';distance.textContent=step.lengthMeters?formatMiles(step.lengthMeters):'';copy.append(strong,small);li.append(copy,distance);list.append(li);}
  $('#route-confirmed').checked=false;$('#route-review').hidden=false;$('#route-review').scrollIntoView({behavior:'smooth',block:'start'});setReviewedRoute(state.route);
  const checked=hasIndependentlyVerifiedGuidance(state.route);
@@ -199,7 +199,7 @@ async function calculateRoute(event){
   const payload=await response.json().catch(()=>null);
   if(revision!==state.requestRevision)return;
   if(!response.ok||!(payload?.route?.geometry?.length>=2)||!Array.isArray(payload.route.steps)||!Array.isArray(payload.route.notices))throw new Error(payload?.error||'The routing service returned no usable route.');
-  renderReview(payload);refreshParkedReview();dispatchRouteResponse(document,payload);mapMessage(reviewPresentation(payload.route).message,'bad');
+  renderReview(payload,request.departureTime);refreshParkedReview();dispatchRouteResponse(document,payload);mapMessage(reviewPresentation(payload.route).message,'bad');
  }catch(error){if(revision===state.requestRevision){setStatus(error.message,'bad');mapMessage(error.message,'bad');$('#map-empty').hidden=false;}}
  finally{state.calculating=false;setLoading(false);updateReadiness();}
 }
