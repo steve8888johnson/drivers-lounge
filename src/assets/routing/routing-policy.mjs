@@ -26,7 +26,7 @@ export function readRoutingPolicy(env=globalThis.process?.env||{}){
   disableReason:clean(env.DL_ROUTING_DISABLE_REASON||'Routing guidance is temporarily disabled by the safety operations team.'),
   disabledProviders:list(env.DL_ROUTING_DISABLED_PROVIDERS).map(item=>item.toLowerCase()),
   disabledStates:upperList(env.DL_ROUTING_DISABLED_STATES),
-  requireCrossCheck:explicitCrossCheck?bool(explicitCrossCheck,production):production,
+  requireCrossCheck:production||bool(explicitCrossCheck,false),
   safetyRecordTtlMinutes:clamp(env.DL_ROUTE_RECORD_TTL_MINUTES,5,240,60)
  });
 }

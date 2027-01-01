@@ -37,8 +37,12 @@ export async function calculateConsensusTruckRoute(input,{calculator=calculateTr
   return finalize({...primary,route:{...primary.route,notices,crossCheck},crossCheck},input,policy,now);
  }
  const secondaryInput={...input,origin:{lat:primary.origin.lat,lng:primary.origin.lng,label:primary.origin.label},destination:{lat:primary.destination.lat,lng:primary.destination.lng,label:primary.destination.label}};
- let secondary;
- try{secondary=applyRouteIntegrityAudit(await calculator(secondaryInput,{providers:[secondaryProvider]}));}
+ let secondary,secondaryAlternatives;
+ try{
+  const {alternatives:other=[],...candidate}=await calculator(secondaryInput,{providers:[secondaryProvider],includeTomTomAlternatives:primaryProvider.id==='here'&&secondaryProvider.id==='tomtom'});
+  secondary=applyRouteIntegrityAudit(candidate);
+  secondaryAlternatives=other;
+ }
  catch(error){
   const notice={code:'secondaryProviderUnavailable',title:`${secondaryProvider.label} could not independently verify this route. Guidance is blocked until the cross-check succeeds.`,severity:'critical',blocking:true};
   const notices=[...(primary.route?.notices||[]),notice],criticalNotices=[...(primary.route?.criticalNotices||[]),notice];
@@ -47,17 +51,24 @@ export async function calculateConsensusTruckRoute(input,{calculator=calculateTr
  }
  const comparisonOptions={primaryProvider:primaryProvider.label,secondaryProvider:secondaryProvider.label};
  let selected=primary,result=applyRouteConsensus(primary,secondary,comparisonOptions);
- if(result.crossCheck.status!=='aligned'&&secondary.route?.guidanceEligible&&primaryProvider.id==='here'&&secondaryProvider.id==='tomtom'){
-  for(const alternative of alternatives.slice(0,2)){
-   const audited=applyRouteIntegrityAudit(alternative.result);
-   if(!audited.route?.guidanceEligible)continue;
-   const compared=applyRouteConsensus(audited,secondary,comparisonOptions);
-   if(compared.crossCheck.status!=='aligned')continue;
-   selected=audited;
-   result=compared;
-   result.crossCheck.selectedPrimaryRank=alternative.rank;
-   result.crossCheck.reasons=[`HERE alternative ${alternative.rank-1} passed the independent TomTom cross-check.`,...result.crossCheck.reasons];
-   break;
+ if(result.crossCheck.status!=='aligned'&&primaryProvider.id==='here'&&secondaryProvider.id==='tomtom'){
+  // Preserve the existing preference for pairs using TomTom's first result.
+  const candidates=(first,others)=>[{rank:1,result:first},...others.slice(0,2).map(({rank,result})=>({rank,result:applyRouteIntegrityAudit(result)}))];
+  const here=candidates(primary,alternatives),tomtom=candidates(secondary,secondaryAlternatives);
+  pairs:for(const right of tomtom){
+   if(!right.result.route?.guidanceEligible)continue;
+   for(const left of here){
+    if((left.rank===1&&right.rank===1)||!left.result.route?.guidanceEligible)continue;
+    const compared=applyRouteConsensus(left.result,right.result,comparisonOptions);
+    if(compared.crossCheck.status!=='aligned')continue;
+    selected=left.result;
+    secondary=right.result;
+    result=compared;
+    result.crossCheck.selectedPrimaryRank=left.rank;
+    result.crossCheck.selectedSecondaryRank=right.rank;
+    result.crossCheck.reasons.unshift('HERE candidate '+left.rank+' and TomTom candidate '+right.rank+' passed the independent cross-check.');
+    break pairs;
+   }
   }
  }
  result.crossCheck.configuredProviders=providers.map(providerSummary);

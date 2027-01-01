@@ -2,7 +2,9 @@ import{distanceMeters,nearestGeometryDistance}from'./core.mjs';
 
 const finite=(value,fallback=0)=>{const number=Number(value);return Number.isFinite(number)?number:fallback};
 const positive=value=>Math.max(0,finite(value));
-const fold=value=>String(value||'').toLowerCase().replace(/\b(?:north|south|east|west|nb|sb|eb|wb)\b/g,' ').replace(/[^a-z0-9]+/g,' ').replace(/\s+/g,' ').trim();
+const fold=value=>String(value||'').toLowerCase()
+ .replace(/^interstate(?: highway)? (\d+[a-z]?)(?: [nesw])?$/,'i $1')
+ .replace(/^united states highway (\d+[a-z]?)(?: [nesw])?$/,'us $1').replace(/\b(?:north|south|east|west|nb|sb|eb|wb)\b/g,' ').replace(/[^a-z0-9]+/g,' ').replace(/\s+/g,' ').trim();
 const relativeDelta=(a,b)=>{const left=positive(a),right=positive(b),base=Math.max(left,right,1);return Math.abs(left-right)/base};
 
 function sampledPoints(geometry=[],limit=96){

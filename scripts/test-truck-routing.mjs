@@ -146,3 +146,12 @@ test('invalid TomTom pointIndex does not move later maneuvers to route start',()
   assert.equal(route.steps[1].geometryIndex,1);
  }
 });
+
+test('TomTom alternatives use their own maneuvers and reject missing geometry',()=>{
+ const unsafe=structuredClone(tomtomPayload.routes[0]);
+ unsafe.guidance.instructions[0].maneuver='MAKE_UTURN';
+ const payload={routes:[tomtomPayload.routes[0],unsafe,{}]};
+ assert.equal(normalizeTomTomRoute(payload,profile).guidanceEligible,true);
+ assert.equal(normalizeTomTomRoute(payload,profile,1).guidanceEligible,false);
+ assert.throws(()=>normalizeTomTomRoute(payload,profile,2));
+});

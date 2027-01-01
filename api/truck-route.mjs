@@ -129,13 +129,21 @@ async function requestJson(url,provider,fetcher){
  return payload;
 }
 
-async function calculateWithProvider(input,validation,selected,fetcher,{includeHereAlternatives=false}={}){
+async function calculateWithProvider(input,validation,selected,fetcher,{includeHereAlternatives=false,includeTomTomAlternatives=false}={}){
  const[origin,destination]=await Promise.all([resolveTruckStop(input?.origin,selected,fetcher),resolveTruckStop(input?.destination,selected,fetcher)]);
  if(origin.confidence<0.7||destination.confidence<0.7)throw providerError('One stop matched with low confidence. Add a full street address or confirm the map pin before routing.',{statusCode:422,retryable:false,provider:selected.label});
  if(selected.id==='tomtom'){
   const vehicle=toTomTomVehicleParams(validation.profile),url=buildTomTomRouteURL({origin,destination,profile:validation.profile,departureTime:input?.departureTime},selected.key);
-  const route=applyCommercialRouteAudit(normalizeTomTomRoute(await requestJson(url,selected,fetcher),validation.profile),validation.profile);
-  return{route,origin,destination,profileWarnings:[...validation.warnings,...vehicle.warnings]};
+  if(includeTomTomAlternatives)url.searchParams.set('maxAlternatives','2');
+  const payload=await requestJson(url,selected,fetcher);
+  const candidate=index=>applyCommercialRouteAudit(normalizeTomTomRoute(payload,validation.profile,index),validation.profile);
+  const result={route:candidate(0),origin,destination,profileWarnings:[...validation.warnings,...vehicle.warnings]};
+  if(!includeTomTomAlternatives)return result;
+  const alternatives=[];
+  for(let index=1;index<Math.min(payload.routes.length,3);index++){
+   try{alternatives.push({rank:index+1,route:candidate(index)});}catch{/* Skip unusable candidates. */}
+  }
+  return{...result,alternatives};
  }
  const url=buildHereRouteURL({origin,destination,profile:validation.profile,departureTime:input?.departureTime},selected.key);
  const payload=await requestJson(url,selected,fetcher);
@@ -152,14 +160,14 @@ async function calculateWithProvider(input,validation,selected,fetcher,{includeH
  return result;
 }
 
-export async function calculateTruckRoute(input,{fetcher=fetch,apiKey,provider,providers,includeHereAlternatives=false}={}){
+export async function calculateTruckRoute(input,{fetcher=fetch,apiKey,provider,providers,includeHereAlternatives=false,includeTomTomAlternatives=false}={}){
  const validation=validateTruckProfile(input?.profile);if(!validation.ready)throw Object.assign(Error(validation.errors[0]),{statusCode:422,retryable:false});
  const sequence=providerSequenceFromOptions({provider,apiKey,providers});if(!sequence.length)throw Object.assign(Error('Commercial truck routing is not configured yet.'),{statusCode:503,retryable:false});
  const failures=[];
  for(let index=0;index<sequence.length;index++){
   const selected=sequence[index];
   try{
-   const {alternatives,...result}=await calculateWithProvider(input,validation,selected,fetcher,{includeHereAlternatives});
+   const {alternatives,...result}=await calculateWithProvider(input,validation,selected,fetcher,{includeHereAlternatives,includeTomTomAlternatives});
    if(failures.length){
     const primary=failures.map(item=>item.provider).filter(Boolean).join(', ')||'Primary provider';
     result.profileWarnings.unshift(`${primary} was unavailable, so ${selected.label} produced this route candidate. Review all fallback limitations before guidance.`);

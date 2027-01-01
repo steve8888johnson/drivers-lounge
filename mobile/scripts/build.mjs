@@ -11,9 +11,10 @@ const release = process.env.DL_RELEASE === '1';
 const sourceRevision=/^[0-9a-f]{40}$/i.test(process.env.GITHUB_SHA||'')?process.env.GITHUB_SHA:'local';
 if (release && backend !== 'https://driverslounge.app') throw Error('Store builds must use the production API.');
 const healthResponse = await fetch(backend + '/api/truck-route-health', {signal:AbortSignal.timeout(20000)});
-if (!healthResponse.ok) throw Error('The selected API has no healthy truck-routing endpoint.');
+if (!healthResponse.ok) throw Error(`Routing health check failed for ${backend} (HTTP ${healthResponse.status}). Check DL_API_ORIGIN.`);
 const health = await healthResponse.json();
 if (!health.configured) throw Error('Configure the selected routing API before building the mobile app.');
+if (release && (!health.readiness?.releaseEligible || !health.guidanceAllowed || !health.crossCheckConfigured || health.policy?.requireCrossCheck!==true)) throw Error("Store builds require two ready providers and mandatory agreement.");
 // This is public browser configuration, not server-side credentials.
 const configResponse = await fetch(backend + '/config.js', {signal:AbortSignal.timeout(20000)});
 if (!configResponse.ok) throw Error('Public app configuration is unavailable.');

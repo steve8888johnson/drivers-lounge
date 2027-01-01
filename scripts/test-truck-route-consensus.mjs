@@ -114,3 +114,21 @@ test('secondary provider outage blocks guidance instead of silently accepting pr
 test('no configured provider fails closed',async()=>{
  await assert.rejects(()=>calculateConsensusTruckRoute({}, {providers:[],calculator:async()=>null}),/not configured/i);
 });
+
+test('both alternatives require independent safety checks and neither original warning is silently dropped on failure',async()=>{
+ for(const usable of [true,false]){
+  const calculator=async(_,{providers:[p],includeTomTomAlternatives})=>{
+   if(p.id==='here')return {...blockedPrimary(),alternatives:[alternative(2)]};
+   assert.equal(includeTomTomAlternatives,true);
+   return {...makeResult(p.label,{guidanceEligible:false,criticalNotices:[hereUTurn],notices:[hereUTurn]}),alternatives:[
+    {rank:2,result:makeResult(p.label,{durationSeconds:0})},
+    {rank:3,result:makeResult(p.label,{steps:[{road:'Interstate Highway 25 S',geometryIndex:0},{road:'I-25',geometryIndex:19}],guidanceEligible:usable,criticalNotices:usable?[]:[hereUTurn],notices:usable?[]:[hereUTurn]})}
+   ]};
+  };
+  const result=await calculateConsensusTruckRoute({},{calculator,providers,policy:productionPolicy});
+  assert.equal(result.route.guidanceEligible,usable);
+  assert.equal(result.route.providerRouteId,usable?'alternate-2':'first');
+  assert.equal(result.crossCheck.selectedSecondaryRank,usable?3:undefined);
+  assert.equal(result.route.criticalNotices.some(n=>n.code==='violatedAvoidUTurns'),!usable);
+ }
+});

@@ -62,8 +62,8 @@ const pointIndexFor=(instruction,geometry)=>{
 };
 const notice=(code,title,severity='info')=>({code,title,severity});
 
-export function normalizeTomTomRoute(payload,profileInput={}){
- const route=payload?.routes?.[0];if(!route)throw new Error('The commercial routing fallback returned no route.');
+export function normalizeTomTomRoute(payload,profileInput={},index=0){
+ const route=payload?.routes?.[index];if(!route)throw new Error('The commercial routing fallback returned no route.');
  const geometry=[];
  for(const leg of route.legs||[]){
   const points=(leg.points||[]).map(coordinateOf).filter(Boolean);
