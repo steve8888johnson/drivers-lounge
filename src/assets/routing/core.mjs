@@ -127,10 +127,21 @@ export function normalizeHereRoute(payload,profileInput={},routeIndex=0){
  const geometry=[],steps=[],notices=[...(payload.notices||[]).map(safeNotice)];let distanceMeters=0,durationSeconds=0,baseDurationSeconds=0;
  for(const section of route.sections||[]){
   const decoded=decodeFlexiblePolyline(section.polyline),sectionPoints=decoded.points.map(point=>[point[0],point[1]]);
-  if(geometry.length&&sectionPoints.length&&geometry.at(-1)[0]===sectionPoints[0][0]&&geometry.at(-1)[1]===sectionPoints[0][1])sectionPoints.shift();
-  const sectionStart=geometry.length;geometry.push(...sectionPoints);
+  // Offsets are section-relative. A shared boundary still counts as
+  // offset zero in the new section, even when stored only once.
+  const shared=geometry.length>0&&geometry.at(-1)[0]===sectionPoints[0][0]&&geometry.at(-1)[1]===sectionPoints[0][1];
+  const sectionStart=geometry.length-(shared?1:0);
+  geometry.push(...(shared?sectionPoints.slice(1):sectionPoints));
   const summary=section.travelSummary||section.summary||{};distanceMeters+=positive(summary.length);durationSeconds+=positive(summary.duration);baseDurationSeconds+=positive(summary.baseDuration);
-  notices.push(...(section.notices||[]).map(safeNotice));
+  const local=(section.notices||[]).map(safeNotice);
+  for(const span of section.spans||[]){
+   if(!Number.isInteger(span?.offset)||span.offset<0||span.offset>=sectionPoints.length||!Array.isArray(span.notices))continue;
+   for(const index of span.notices){
+    const item=Number.isInteger(index)?local[index]:null;
+    if(item?.blocking&&item.geometryIndex===undefined)item.geometryIndex=sectionStart+span.offset;
+   }
+  }
+  notices.push(...local);
   const actions=section.turnByTurnActions||section.actions||[];
   for(const action of actions){
    const offset=Math.min(Math.max(0,integer(action.offset)),Math.max(0,sectionPoints.length-1));

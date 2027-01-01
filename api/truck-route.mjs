@@ -79,7 +79,7 @@ export function buildHereRouteURL({origin,destination,profile,departureTime},api
  const params={
   transportMode:'truck',routingMode:validation.profile.routePreference,origin:`${origin.lat},${origin.lng}`,destination:`${destination.lat},${destination.lng}`,
   return:'polyline,summary,travelSummary,turnByTurnActions,incidents,truckRoadTypes,potentialTimeDependentViolations,noThroughRestrictions,routeLabels',
-  spans:'truckAttributes,streetAttributes,maxSpeed,segmentRef,length,countryCode,truckRoadTypes,incidents',
+  spans:'truckAttributes,streetAttributes,maxSpeed,segmentRef,length,countryCode,truckRoadTypes,incidents,notices',
   units:'imperial',lang:'en-US',alternatives:'2',billingTag:'DLRT',apiKey
  };
  if(departureTime){const parsed=new Date(departureTime);if(!Number.isNaN(parsed.valueOf()))params.departureTime=parsed.toISOString();}

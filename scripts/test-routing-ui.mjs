@@ -159,3 +159,16 @@ test('the progress guard drops pending GPS callbacks after a route is replaced',
  send(fix);
  assert.equal(accepted,1);
 });
+
+test('parked review explains secondary-only blockers and rejects contradictory clearance',async()=>{
+ const {reviewPresentation}=await import('../src/assets/routing/ui-core.mjs');
+ const route=await verifiedRoute();
+ route.crossCheck.secondary={criticalNoticeCodes:['violatedAvoidUTurns']};
+ assert.equal(hasIndependentlyVerifiedGuidance(route),false);
+ assert.match(reviewPresentation(route).message,/U-turn/);
+ route.crossCheck={status:'review',flags:['roadNames']};
+ assert.match(reviewPresentation(route).message,/ramps/);
+ route.crossCheck.flags.push('geometry');
+ assert.match(reviewPresentation(route).message,/paths/);
+ assert.equal(reviewPresentation(route).showSteps,false);
+});

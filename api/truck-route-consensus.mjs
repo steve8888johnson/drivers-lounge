@@ -1,3 +1,4 @@
+import{candidateDiagnostics}from'../src/assets/routing/candidate-diagnostics.mjs';
 import{calculateTruckRoute,providerSequenceFromOptions}from'./truck-route.mjs';
 import{applyRouteConsensus}from'../src/assets/routing/route-consensus.mjs';
 import{applyRouteIntegrityAudit}from'../src/assets/routing/route-integrity.mjs';
@@ -60,10 +61,13 @@ export async function calculateConsensusTruckRoute(input,{calculator=calculateTr
   flags:comparison?.flags||[],metrics:comparison?.metrics
  });
  const pairEvidence=[evidence(1,1,primary,secondary,result.crossCheck)];
+ const inspect=policy.environment==='preview'&&input?.previewDiagnostics===true;
+ let diagnostics;
  if(result.crossCheck.status!=='aligned'&&primaryProvider.id==='here'&&secondaryProvider.id==='tomtom'){
   // Preserve the existing preference for pairs using TomTom's first result.
   const candidates=(first,others)=>[{rank:1,result:first},...others.slice(0,2).map(({rank,result})=>({rank,result:applyRouteIntegrityAudit(result)}))];
   const here=candidates(primary,alternatives),tomtom=candidates(secondary,secondaryAlternatives);
+  if(inspect)diagnostics=candidateDiagnostics(here,tomtom);
   pairs:for(const right of tomtom){
    for(const left of here){
     if(left.rank===1&&right.rank===1)continue;
@@ -84,6 +88,7 @@ export async function calculateConsensusTruckRoute(input,{calculator=calculateTr
    }
   }
  }
+ if(diagnostics)result.previewDiagnostics=diagnostics;
  result.crossCheck.pairEvidence=pairEvidence;
  result.crossCheck.configuredProviders=providers.map(providerSummary);
  result.crossCheck.primaryIntegrity=selected.integrityAudit;

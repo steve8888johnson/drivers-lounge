@@ -155,3 +155,17 @@ test('TomTom alternatives use their own maneuvers and reject missing geometry',(
  assert.equal(normalizeTomTomRoute(payload,profile,1).guidanceEligible,false);
  assert.throws(()=>normalizeTomTomRoute(payload,profile,2));
 });
+
+test('HERE shared boundaries preserve section-local notice spans and maneuver offsets',()=>{
+ const payload=structuredClone(herePayload),next=structuredClone(payload.routes[0].sections[0]);
+ next.polyline=encode([points.at(-1),[33.2,-96],[33.3,-95]]);
+ next.notices=[{code:'violatedVehicleRestriction',severity:'critical'}];
+ next.spans=[{offset:-1,notices:[0]},{offset:0,notices:[4]},{offset:1,notices:[0]}];
+ payload.routes[0].sections.push(next);
+ const result=normalizeHereRoute(payload,profile);
+ assert.equal(result.geometry.length,5);
+ assert.deepEqual(result.steps.map(s=>s.geometryIndex),[0,1,2,3]);
+ assert.equal(result.criticalNotices[0].geometryIndex,3);
+ assert.equal(result.guidanceEligible,false);
+ assert.ok(buildHereRouteURL({origin:{},destination:{},profile},'fixture').searchParams.get('spans').split(',').includes('notices'));
+});

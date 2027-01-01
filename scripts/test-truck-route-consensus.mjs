@@ -155,3 +155,18 @@ test('pair diagnostics preserve both provider blockers without scoring ineligibl
  assert.deepEqual(next.ranks,[2,1]);
  assert.doesNotMatch(JSON.stringify(crossCheck.pairEvidence),/secret|geometryIndex/);
 });
+
+test('diagnostics require an opt-in on preview and never bypass a restriction',async()=>{
+ const calculator=async(_,{providers:[p]})=>p.id==='here'?blockedPrimary():makeResult(p.label);
+ for(const [policy,previewDiagnostics,expected] of [[previewPolicy,false,false],[productionPolicy,true,false],[previewPolicy,true,true]]){
+  const response=await calculateConsensusTruckRoute({previewDiagnostics},{calculator,providers,policy});
+  assert.equal(Boolean(response.previewDiagnostics),expected);
+  assert.equal(response.route.guidanceEligible,false);
+  assert.equal(response.route.safetyRecord.decision,'blocked');
+  if(expected){
+   assert.equal(response.previewDiagnostics.here[0].issues[0].code,'violatedAvoidUTurns');
+   assert.equal(response.previewDiagnostics.tomtom[0].rank,1);
+   assert.doesNotMatch(JSON.stringify(response.previewDiagnostics),/instruction|geometry|secret|Depart/);
+  }
+ }
+});
