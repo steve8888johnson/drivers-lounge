@@ -89,7 +89,7 @@ export function readRoutingProviderReadiness(env={},policy={}){
  const configurationValid=!hasInvalid&&!duplicate;
  const previewEligible=activeProviderCount>=1&&configurationValid&&policy.globalDisabled!==true;
  const releaseEligible=previewEligible&&crossCheckConfigured;
- const guidanceAllowed=previewEligible&&(policy.requireCrossCheck!==true||crossCheckConfigured);
+ const guidanceAllowed=releaseEligible;
  const frozenProviders=Object.freeze(providers.map(provider=>Object.freeze({...provider,aliasesConfigured:Object.freeze(provider.aliasesConfigured),issues:Object.freeze(unique(provider.issues))})));
  const activeProviders=frozenProviders.filter(item=>item.active);
  const status=configuredProviderCount===0?'credentials_required':!configurationValid?'invalid_configuration':

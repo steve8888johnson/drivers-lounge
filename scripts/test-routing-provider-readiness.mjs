@@ -28,7 +28,7 @@ test('missing providers remain fail-closed',()=>{
 
 test('single provider is preview-eligible but never release-eligible',()=>{
  const value=readRoutingProviderReadiness({TOMTOM_API_KEY:TOMTOM},policy());
- assert.equal(value.status,'single_provider_unverified');assert.equal(value.previewEligible,true);
+ assert.equal(value.status,'single_provider_unverified');assert.equal(value.previewEligible,true);assert.equal(value.guidanceAllowed,false);
  assert.equal(value.crossCheckConfigured,false);assert.equal(value.releaseEligible,false);
  assert.equal(value.primaryProvider.label,'TomTom Routing API v1');
 });

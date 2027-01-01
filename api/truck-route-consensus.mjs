@@ -28,13 +28,13 @@ export async function calculateConsensusTruckRoute(input,{calculator=calculateTr
  if(providers.length<2){
   const crossCheck={
    schema:'dl-route-consensus/v1',status:'single-provider',confidence:'unverified',checkedAt:new Date(now).toISOString(),
-   providers:[primaryProvider.label],guidanceEligible:Boolean(primary.route?.guidanceEligible),
+   providers:[primaryProvider.label],guidanceEligible:false,
    reasons:['Only one professional truck-routing provider is configured. This route has not been independently cross-checked.'],
-   notice:{code:'singleProviderRoute',title:'Independent provider cross-check is not configured. Treat this as a single-provider route candidate.',severity:'warning',blocking:false},
+   notice:{code:'singleProviderRoute',title:'Only one provider is available. This route is for parked review only.',severity:'critical',blocking:true},
    configuredProviders:providers.map(providerSummary)
   };
   const notices=[...(primary.route?.notices||[]),crossCheck.notice];
-  return finalize({...primary,route:{...primary.route,notices,crossCheck},crossCheck},input,policy,now);
+  return finalize({...primary,route:{...primary.route,notices,crossCheck,guidanceEligible:false,criticalNotices:[...(primary.route.criticalNotices||[]),crossCheck.notice]},crossCheck},input,policy,now);
  }
  const secondaryInput={...input,origin:{lat:primary.origin.lat,lng:primary.origin.lng,label:primary.origin.label},destination:{lat:primary.destination.lat,lng:primary.destination.lng,label:primary.destination.label}};
  let secondary,secondaryAlternatives;

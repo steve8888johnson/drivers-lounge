@@ -1,3 +1,4 @@
+import{refreshRoutingPolicyStatus}from'./routing-policy-ui.mjs';
 import{
   distanceMeters,
   nearestGeometryDistance,
@@ -257,9 +258,6 @@ function useCurrentLocation(){
  if(!navigator.geolocation){setStatus('This browser does not provide location access.','bad');return;}
  setStatus('Requesting precise current location…');navigator.geolocation.getCurrentPosition(position=>{clearCalculatedRoute();state.originCoordinate={lat:position.coords.latitude,lng:position.coords.longitude,label:'Current GPS location'};$('#origin').value='Current GPS location';setStatus(`Current location ready (GPS ±${Math.round(position.coords.accuracy)} m).`,'good');updateReadiness();if(state.map){state.map.setView([position.coords.latitude,position.coords.longitude],14);}},guidanceError,{enableHighAccuracy:true,maximumAge:5000,timeout:15000});
 }
-async function checkEngine(){
- const badge=$('#engine-badge');try{const response=await fetch('/api/truck-route-health',{cache:'no-store'}),data=await response.json();if(!response.ok)throw Error('Routing health unavailable');const ready=data.status==='dual_provider_ready'&&data.guidanceAllowed===true;badge.textContent=ready?'Two routing providers connected':'Parked review only';badge.className=`status-chip ${ready?'good':'warning'}`;}catch{badge.textContent='Engine status unavailable';badge.className='status-chip bad';}
-}
 function updateNetwork(){const badge=$('#network-badge');if(navigator.onLine){badge.textContent='Online';badge.className='status-chip good';}else{badge.textContent='Offline · review only';badge.className='status-chip bad';mapMessage('Offline: new route calculation and live restriction checks are unavailable. Saved permit packets remain available.','bad');}}
 
 function bind(){
@@ -274,7 +272,7 @@ function bind(){
 }
 
 function boot(){
- loadProfile();initMap();bind();updateNetwork();void checkEngine();syncPermittedMode();updateReadiness();
+ loadProfile();initMap();bind();updateNetwork();void refreshRoutingPolicyStatus();syncPermittedMode();updateReadiness();
  const now=new Date(Date.now()+15*60*1000);now.setMinutes(Math.ceil(now.getMinutes()/15)*15,0,0);$('#departure-time').value=formatLocalDateTimeInput(now);
 }
 boot();

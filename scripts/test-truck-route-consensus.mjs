@@ -20,7 +20,11 @@ test('single configured provider returns an explicit unverified cross-check stat
  const calculator=async()=>makeResult('TomTom Routing API v1');
  const result=await calculateConsensusTruckRoute({origin:{address:'A'},destination:{address:'B'}},{calculator,providers:[providers[1]],policy:previewPolicy});
  assert.equal(result.crossCheck.status,'single-provider');
- assert.equal(result.route.guidanceEligible,true);
+ assert.equal(result.route.guidanceEligible,false);
+ assert.equal(result.crossCheck.guidanceEligible,false);
+ assert.equal(result.route.safetyRecord.decision,'blocked');
+ assert.ok(result.route.safetyRecord.blockers.includes('singleProviderRoute'));
+ assert.ok(result.route.geometry.length>=2);
  assert.equal(result.route.notices.at(-1).code,'singleProviderRoute');
  assert.equal(result.integrityAudit.status,'clear');
  assert.equal(JSON.stringify(result).includes('tomtom-secret'),false);

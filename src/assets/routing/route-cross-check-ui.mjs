@@ -1,6 +1,5 @@
 import'./route-packet-ui.mjs';
 import'./route-incident-ui.mjs';
-import'./routing-policy-ui.mjs';
 import'./guidance-event-bridge.mjs';
 
 const $=selector=>document.querySelector(selector);
