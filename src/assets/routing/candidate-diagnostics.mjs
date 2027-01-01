@@ -15,9 +15,9 @@ function summarize({rank,result}){
  const {geometry=[],steps=[],criticalNotices=[],distanceMeters:length,durationSeconds:time}=result.route;
  const start=geometry[0],end=geometry.at(-1);
  const issues=[];
- function mark(code,index){
+ function mark(code,index,reportedRoad){
   const here=geometry[index];
-  issues.push({code:label(code),location:point(here),road:here?roadAt(steps,index):null,
+  issues.push({code:label(code),location:point(here),road:label(reportedRoad)||(here?roadAt(steps,index):null),
    fromStart:here?Math.round(distanceMeters(here,start)):null,fromEnd:here?Math.round(distanceMeters(here,end)):null});
  }
  for(const item of criticalNotices.slice(0,12)){
@@ -26,7 +26,7 @@ function summarize({rank,result}){
    for(const turn of turns)mark(item.code,turn.geometryIndex);
    if(turns.length)continue;
   }
-  mark(item.code,item.geometryIndex);
+  mark(item.code,item.geometryIndex,item.road);
  }
  // Unordered street inventory with numbered road references and the
  // endpoints of the longest named leg. No step-by-step directions.

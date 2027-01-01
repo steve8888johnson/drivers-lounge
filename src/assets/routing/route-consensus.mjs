@@ -80,6 +80,89 @@ function sharesHighway(primary,secondary,name,matches){
  }
  return false;
 }
+// Match a provider-supplied highway number even when an interchange
+// splits the same stretch into different numbers of instructions.
+const shield=value=>{
+ const ref=fold(value).replace(/ ([nsew])$/,'');
+ return /^(?:i|us|al|ak|az|ar|ca|co|ct|de|dc|fl|ga|hi|id|il|in|ia|ks|ky|la|me|md|ma|mi|mn|ms|mo|mt|ne|nv|nh|nj|nm|ny|nc|nd|oh|ok|or|pa|ri|sc|sd|tn|tx|ut|vt|va|wa|wv|wi|wy) \d+[a-z]?$/.test(ref)?ref:'';
+};
+const specialty=/\b(?:exit|ramp|spur|business|bus|bypass|byp|truck|frontage|service|access|toll|express lanes?|transit|hov|connector|alternate|alt)\b/;
+function numberedStretches(route,pending){
+ const stretches=[];
+ let previous=new Map();
+ for(const [i,s] of (route.steps||[]).entries()){
+  const name=fold(s.road),start=s.geometryIndex,end=route.steps[i+1]?.geometryIndex;
+  const refs=[...new Set((Array.isArray(s.roadNumbers)?s.roadNumbers:[]).map(shield).filter(Boolean))];
+  const current=new Map();
+  if(pending.has(name)&&!specialty.test(name)&&Number.isInteger(start)&&Number.isInteger(end)&&start>=0&&end>start&&end<route.geometry.length){
+   for(const ref of refs){
+    let stretch=previous.get(ref);
+    if(!stretch||stretch.name!==name||stretch.end!==start){
+     stretch={name,ref,refs,start,end};
+     stretches.push(stretch);
+    }else{
+     stretch.end=end;
+     stretch.refs=stretch.refs.filter(x=>refs.includes(x));
+    }
+    current.set(ref,stretch);
+   }
+  }
+  previous=current;
+ }
+ return stretches;
+}
+function namedByNumber(name,ref){
+ if(shield(name)===ref)return true;
+ const number=ref.split(' ')[1];
+ // A generic route number only matches if both feeds also report the
+ // same state-qualified shield. An Interstate is a different designation.
+ return !/^(?:i|us) /.test(ref)&&(name==='sr '+number||new RegExp('^[a-z ]+ state (?:route|highway) '+number+'(?: [nesw])?$').test(name));
+}
+function orderedOverlap(left,right){
+ if(left.length<5||right.length<5||distanceMeters(left[0],left.at(-1))<500||distanceMeters(right[0],right.at(-1))<500)return false;
+ if(distanceMeters(left[0],right[0])>150||distanceMeters(left.at(-1),right.at(-1))>150)return false;
+ const length=path=>path.slice(1).reduce((m,p,i)=>m+distanceMeters(path[i],p),0);
+ if(relativeDelta(length(left),length(right))>.08)return false;
+ // Test interior positions in both directions. Project onto segments
+ // because sparse vertices can be hundreds of metres apart.
+ function follows(a,b){
+  let last=-1;
+  for(let i=1;i<10;i++){
+   const p=a[Math.round((a.length-1)*i/10)],scale=Math.cos(p[0]*Math.PI/180);
+   let distance=Infinity,position=0;
+   for(let j=1;j<b.length;j++){
+    const x=(b[j-1][1]-p[1])*scale,y=b[j-1][0]-p[0];
+    const dx=(b[j][1]-b[j-1][1])*scale,dy=b[j][0]-b[j-1][0];
+    const t=Math.max(0,Math.min(1,-(x*dx+y*dy)/(dx*dx+dy*dy||1)));
+    const gap=((x+t*dx)**2+(y+t*dy)**2);
+    if(gap<distance){distance=gap;position=j-1+t;}
+   }
+   if(Math.sqrt(distance)*111320>35||position<last)return false;
+   last=position;
+  }
+  return true;
+ }
+ return follows(left,right)&&follows(right,left);
+}
+function matchStretches(primary,secondary,a,b,aliases,common){
+ const left=numberedStretches(primary,a),right=numberedStretches(secondary,b);
+ for(const l of left){
+  if(!a.has(l.name))continue;
+  for(const r of right){
+   if(!b.has(r.name)||l.ref!==r.ref||common.includes(l.ref))continue;
+   // Do not use a shared trunk to equate two otherwise distinct
+   // signed roads or to count a previously matched shield twice.
+   if((shield(l.name)&&shield(l.name)!==l.ref)||(shield(r.name)&&shield(r.name)!==r.ref))continue;
+   const sharesTwo=l.refs.filter(x=>r.refs.includes(x)).length>=2;
+   if(!sharesTwo&&!namedByNumber(l.name,l.ref)&&!namedByNumber(r.name,r.ref))continue;
+   if((asRouteNumber(l.name)&&!namedByNumber(l.name,l.ref))||(asRouteNumber(r.name)&&!namedByNumber(r.name,r.ref)))continue;
+   if(!orderedOverlap(primary.geometry.slice(l.start,l.end+1),secondary.geometry.slice(r.start,r.end+1)))continue;
+   a.delete(l.name);b.delete(r.name);common.push(l.ref);
+   aliases.push({method:'numbered-stretch',name:l.name,other:r.name,number:l.ref});
+   break;
+  }
+ }
+}
 function roadOverlap(primary,secondary,close){
  const left=roadSet(primary),right=roadSet(secondary);
  const common=[...left.keys()].filter(value=>right.has(value));
@@ -110,6 +193,7 @@ function roadOverlap(primary,secondary,close){
     aliases.push({method:'number-and-leg',name,other,number});break;
    }
   }
+  matchStretches(primary,secondary,a,b,aliases,common);
  }
  const union=common.length+a.size+b.size;
  return{score:union?common.length/union:0,common:common.slice(0,30),primaryOnly:[...a].slice(0,30),secondaryOnly:[...b].slice(0,30),aliases:aliases.slice(0,15)};
