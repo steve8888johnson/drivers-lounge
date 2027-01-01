@@ -4,6 +4,38 @@ import{readFileSync}from'node:fs';
 import{runInNewContext}from'node:vm';
 import{formatLocalDateTimeInput,hasBlockingRouteNotice,hasIndependentlyVerifiedGuidance,permittedModePresentation,truckRouteConsensusPath}from'../src/assets/routing/ui-core.mjs';
 
+import{attachRouteSafetyRecord}from'../src/assets/routing/route-safety-record.mjs';
+import{confirmDeparture}from'../src/assets/routing/departure-guard.mjs';
+async function verifiedRoute(){
+ const route={provider:'HERE',calculatedAt:new Date().toISOString(),geometry:[[41,-104],[41.01,-104]],steps:[{instruction:'Depart'}],
+  guidanceEligible:true,criticalNotices:[],notices:[],crossCheck:{status:'aligned',guidanceEligible:true,providers:['HERE','TomTom']}};
+ return (await attachRouteSafetyRecord({route},{},{safetyRecordTtlMinutes:5})).route;
+}
+
+test('expired, missing, blocked and mismatched records never unlock guidance',async()=>{
+ const route=await verifiedRoute(),record=route.safetyRecord;
+ assert.equal(hasIndependentlyVerifiedGuidance(route,Date.parse(record.expiresAt)-1),true);
+ assert.equal(hasIndependentlyVerifiedGuidance(route,Date.parse(record.expiresAt)),false);
+ assert.equal(hasIndependentlyVerifiedGuidance(route,Date.parse(record.generatedAt)-1),false);
+ for(const safetyRecord of [null,{}, {...record,decision:'blocked'},{...record,expiresAt:'invalid'},
+  {...record,blockers:['road']},{...record,verification:{...record.verification,configured:['HERE','here']}},
+  {...record,route:{...record.route,provider:'unrelated'}}]){
+  assert.equal(hasIndependentlyVerifiedGuidance({...route,safetyRecord}),false);
+ }
+});
+
+test('a GPS fix can only confirm the same, still verified route',async()=>{
+ let current=await verifiedRoute();
+ const fix=()=>({coords:{latitude:41,longitude:-104,accuracy:5},timestamp:Date.now()});
+ assert.equal((await confirmDeparture(current,()=>current,fix)).ok,true);
+ const changed=await confirmDeparture(current,()=>current,()=>{current={...current};return fix();});
+ assert.equal(changed.code,'reviewChanged');
+ const expired=await confirmDeparture(current,()=>current,()=>{
+  current.safetyRecord={...current.safetyRecord,expiresAt:new Date(0).toISOString()};return fix();
+ });
+ assert.equal(expired.code,'reviewChanged');
+});
+
 test('departure datetime keeps the device-local calendar date',()=>{
  const local=new Date(2026,9,19,23,45,0,0);
  assert.equal(formatLocalDateTimeInput(local),'2026-10-19T23:45');
@@ -28,8 +60,8 @@ test('any blocking or critical route notice prevents guidance independently of p
  assert.equal(hasBlockingRouteNotice({guidanceEligible:true,criticalNotices:[],notices:[{severity:'warning'}]}),false);
 });
 
-test('web guidance requires an explicit aligned dual-provider result and no blocking notices',()=>{
- const clear={guidanceEligible:true,criticalNotices:[],notices:[],crossCheck:{status:'aligned',guidanceEligible:true}};
+test('web guidance requires an explicit aligned dual-provider result and no blocking notices',async()=>{
+ const clear=await verifiedRoute();
  assert.equal(hasIndependentlyVerifiedGuidance(clear),true);
  for(const status of['review','blocked','single-provider',undefined])assert.equal(hasIndependentlyVerifiedGuidance({...clear,crossCheck:{status,guidanceEligible:true}}),false);
  assert.equal(hasIndependentlyVerifiedGuidance({...clear,crossCheck:{status:'aligned',guidanceEligible:false}}),false);
@@ -78,7 +110,7 @@ test('the guidance interlock settles after DOM mutations and keeps blocked route
 
 test('only an independently clear route gets a solid line and maneuver list',async()=>{
  const {reviewPresentation}=await import('../src/assets/routing/ui-core.mjs');
- const clear={guidanceEligible:true,crossCheck:{status:'aligned',guidanceEligible:true}};
+ const clear=await verifiedRoute();
  assert.equal(reviewPresentation(clear).showSteps,true);
  for(const route of [null,{...clear,crossCheck:{status:'review'}},{...clear,criticalNotices:[{code:'violatedAvoidUTurns'}]},{...clear,guidanceEligible:false}]){
   const view=reviewPresentation(route);

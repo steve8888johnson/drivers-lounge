@@ -5,7 +5,8 @@ import{
   routeSummary,
   validateTruckProfile
 }from'./core.mjs';
-import{reviewPresentation,formatLocalDateTimeInput,hasIndependentlyVerifiedGuidance,permittedModePresentation,truckRouteConsensusPath}from'./ui-core.mjs';
+import{confirmDeparture}from'./departure-guard.mjs';
+import{currentVerification,reviewPresentation,formatLocalDateTimeInput,hasIndependentlyVerifiedGuidance,permittedModePresentation,truckRouteConsensusPath}from'./ui-core.mjs';
 import{dispatchRouteResponse,transformTruckRouteRequest}from'./route-stop-adapter.mjs';
 
 if(!document.querySelector('link[data-routing-polish]')){
@@ -16,7 +17,7 @@ const $=(selector,root=document)=>root.querySelector(selector);
 const $$=(selector,root=document)=>[...root.querySelectorAll(selector)];
 const PROFILE_KEY='dl-routing-profile-v1';
 const ROUTE_KEY='dl-routing-last-candidate-v1';
-const MAX_ROUTE_AGE_MS=60*60*1000;
+let reviewTimer,checkingDeparture=false;
 
 const state={
   map:null,route:null,origin:null,destination:null,routeLine:null,startMarker:null,endMarker:null,truckMarker:null,
@@ -97,7 +98,25 @@ function loadProfile(){
 }
 function applyPreset(name){if(name==='custom')return;writeProfileForm({...presets[name],preset:name,avoidTolls:$('#avoid-tolls').checked,routePreference:$('#route-preference').value});}
 
-function routeFresh(){const age=Date.now()-new Date(state.route?.calculatedAt).valueOf();return age>=0&&age<MAX_ROUTE_AGE_MS;}
+function routeFresh(){return currentVerification(state.route);}
+function refreshParkedReview(){
+ clearTimeout(reviewTimer);
+ if(!state.route||state.watchId!==null)return;
+ const route=state.route,view=reviewPresentation(route);
+ if(view.showSteps){
+  const deadline=Math.min(Date.parse(route.calculatedAt)+3600000,Date.parse(route.safetyRecord.expiresAt));
+  reviewTimer=setTimeout(refreshParkedReview,Math.max(1,deadline-Date.now()));
+ }else{
+  $('#route-confirmed').checked=false;
+  $('#maneuver-list').replaceChildren();
+  $('#maneuver-list').closest('details').hidden=true;
+  $('#route-review h2').textContent=view.heading;
+  $('#provider-name').className='status-chip '+view.badge;
+  state.routeLine?.setStyle(view.line);
+  mapMessage(view.message,'bad');setStatus(view.message,'bad');
+ }
+ updateReadiness();
+}
 function validateCurrentProfile(){
  const {profile,errors,warnings}=validateTruckProfile(readProfileForm());
  if($('#hazmat-enabled').checked&&!profile.hazmatCategories.length)errors.push('Select a hazardous-material category before requesting a placarded route.');
@@ -111,7 +130,7 @@ function readinessItems(){
  if(state.route){
   const verified=hasIndependentlyVerifiedGuidance(state.route);
   items.push({ok:verified,text:verified?'Two routing providers agreed with no blocking notices.':'Guidance is locked: the route did not clear the two-provider check.'});
-  items.push({ok:routeFresh(),text:routeFresh()?'Route candidate is fresh for guidance.':'Route candidate is stale or has an invalid timestamp; calculate again.'});
+  if(state.route.guidanceEligible)items.push({ok:routeFresh(),text:routeFresh()?'Route verification is current.':'Route verification expired or does not match. Recalculate while parked.'});
   if(!state.map)items.push({ok:false,text:'The map must load before live guidance.'});
  }else items.push({ok:false,text:'Two commercial routing providers must agree, with no blocking notices.'});
  return items;
@@ -125,10 +144,10 @@ function updateReadiness(){
  }
  const items=readinessItems();list.replaceChildren(...items.map(item=>{const li=document.createElement('li');li.className=item.ok?'good':item.warning?'':'bad';li.textContent=item.text;return li}));
  const ready=items.every(item=>item.ok||item.warning)&&hasIndependentlyVerifiedGuidance(state.route)&&routeFresh()&&Boolean(state.map);$('#readiness-chip').textContent=ready?'Ready for parked review':'Not ready';$('#readiness-chip').className=`status-chip ${ready?'good':'warning'}`;$('#readiness-heading').textContent=ready?'Route candidate ready for parked review':state.route?'Live guidance is locked':'Complete the route and profile';
- const confirmed=$('#route-confirmed').checked;$('#start-guidance').disabled=!(ready&&confirmed);return ready;
+ const confirmed=$('#route-confirmed').checked;$('#start-guidance').disabled=checkingDeparture||!(ready&&confirmed);return ready;
 }
 function clearCalculatedRoute({keepInputs=true}={}){
- state.requestRevision++;
+ clearTimeout(reviewTimer);state.requestRevision++;
  stopGuidance('');state.route=null;state.origin=null;state.destination=null;state.cumulative=[];$('#route-review').hidden=true;$('#route-confirmed').checked=false;$('#fit-route').disabled=true;$('#map-empty').hidden=false;mapMessage('');
  for(const layerName of['routeLine','startMarker','endMarker','truckMarker']){const layer=state[layerName];if(layer&&state.map)state.map.removeLayer(layer);state[layerName]=null;}
  if(!keepInputs){$('#origin').value='';$('#destination').value='';state.originCoordinate=null;}
@@ -180,7 +199,7 @@ async function calculateRoute(event){
   const payload=await response.json().catch(()=>null);
   if(revision!==state.requestRevision)return;
   if(!response.ok||!(payload?.route?.geometry?.length>=2)||!Array.isArray(payload.route.steps)||!Array.isArray(payload.route.notices))throw new Error(payload?.error||'The routing service returned no usable route.');
-  renderReview(payload);dispatchRouteResponse(document,payload);mapMessage(reviewPresentation(payload.route).message,'bad');
+  renderReview(payload);refreshParkedReview();dispatchRouteResponse(document,payload);mapMessage(reviewPresentation(payload.route).message,'bad');
  }catch(error){if(revision===state.requestRevision){setStatus(error.message,'bad');mapMessage(error.message,'bad');$('#map-empty').hidden=false;}}
  finally{state.calculating=false;setLoading(false);updateReadiness();}
 }
@@ -208,14 +227,31 @@ function updateGuidance(position){
  const band=stepDistance<160?'now':stepDistance<500?'quarter':stepDistance<1800?'mile':'';if(index!==state.lastSpokenStep||band&&band!==state.lastPromptBand){state.lastSpokenStep=index;state.lastPromptBand=band;speak(`${band==='mile'?'In about one mile, ':band==='quarter'?'In a quarter mile, ':band==='now'?'Now, ':''}${step.instruction||'continue'}`);}
 }
 function guidanceError(error){window.DL_NATIVE_DIAGNOSTICS?.recordAppEvent?.('guidance-error',{code:String(error?.code||'unknown')});const message=error.code===1?'Location permission is blocked. Allow precise location before guidance.':error.code===3?'GPS timed out. Pull over safely and restore location service.':'GPS is unavailable. Pull over safely and restore location service.';guidanceWarning(message);mapMessage(message,'bad');speak(message);}
-function startGuidance(){
+async function startGuidance(){
+ if(checkingDeparture||state.watchId!==null)return;
  if(!updateReadiness()||!hasIndependentlyVerifiedGuidance(state.route)||!$('#route-confirmed').checked){setStatus('A fresh, independently checked route and parked review are required.','bad');return;}
  if(!navigator.geolocation){setStatus('This device does not provide live GPS.','bad');return;}
  if(state.route.profile?.permittedLoad){location.href='/permitted-loads';return;}
+ const reviewed=state.route,button=$('#start-guidance'),prior=button.textContent;
+ checkingDeparture=true;button.disabled=true;button.textContent='Confirming precise GPS…';
+ try{
+  const result=await confirmDeparture(reviewed,()=>state.route,()=>new Promise((resolve,reject)=>
+   navigator.geolocation.getCurrentPosition(resolve,reject,{enableHighAccuracy:true,maximumAge:0,timeout:15000})));
+  if(reviewed!==state.route)return;
+  document.dispatchEvent(new CustomEvent('routing-departure-preflight',{detail:result}));
+  if(!result.ok){setStatus(result.message,'bad');mapMessage(result.message,'bad');return;}
+  if(document.hidden||!updateReadiness()||!$('#route-confirmed').checked||button.dataset.safetyInterlock==='blocked'){
+   setStatus('Confirm the current route while parked before starting.','bad');return;
+  }
+ }catch(error){
+  if(reviewed===state.route)setStatus(error?.code===1?'Allow precise location before departure.':'Unable to confirm GPS. Wait for a fresh fix and try again.','bad');
+  return;
+ }finally{checkingDeparture=false;button.textContent=prior;updateReadiness();}
+ clearTimeout(reviewTimer);
  state.guidanceFrozen=false;state.offRouteHits=0;state.lastSpokenStep=-1;state.lastPromptBand='';document.body.classList.add('drive-mode');$('#drive-hud').hidden=false;$('#route-review').hidden=true;mapMessage('');guidanceWarning('');void requestWakeLock();speak('Commercial truck guidance started. Posted signs and official restrictions control.');state.watchId=navigator.geolocation.watchPosition(updateGuidance,guidanceError,{enableHighAccuracy:true,maximumAge:1000,timeout:15000});window.DL_NATIVE_DIAGNOSTICS?.recordAppEvent?.('guidance-start',{code:'standard'});setTimeout(()=>state.map?.invalidateSize(),80);
 }
 function stopGuidance(message='Guidance stopped.'){
- window.DL_NATIVE_DIAGNOSTICS?.recordAppEvent?.('guidance-stop',{code:'standard'});if(state.watchId!==null&&navigator.geolocation)navigator.geolocation.clearWatch(state.watchId);state.watchId=null;if(state.wakeLock){state.wakeLock.release().catch(()=>{});state.wakeLock=null}window.DL_NATIVE?.cancelSpeech();if('speechSynthesis'in window)speechSynthesis.cancel();document.body.classList.remove('drive-mode');$('#drive-hud').hidden=true;guidanceWarning('');state.guidanceFrozen=false;state.offRouteHits=0;if(message)setStatus(message);setTimeout(()=>state.map?.invalidateSize(),80);
+ window.DL_NATIVE_DIAGNOSTICS?.recordAppEvent?.('guidance-stop',{code:'standard'});if(state.watchId!==null&&navigator.geolocation)navigator.geolocation.clearWatch(state.watchId);state.watchId=null;if(state.wakeLock){state.wakeLock.release().catch(()=>{});state.wakeLock=null}window.DL_NATIVE?.cancelSpeech();if('speechSynthesis'in window)speechSynthesis.cancel();document.body.classList.remove('drive-mode');$('#drive-hud').hidden=true;guidanceWarning('');state.guidanceFrozen=false;state.offRouteHits=0;if(message){setStatus(message);refreshParkedReview();}setTimeout(()=>state.map?.invalidateSize(),80);
 }
 
 function useCurrentLocation(){
@@ -235,7 +271,7 @@ function bind(){
  for(const element of $$('#profile-editor input:not(#permitted-load),#profile-editor select,#avoid-tolls,#route-preference,#departure-time'))for(const event of['input','change'])element.addEventListener(event,()=>{clearCalculatedRoute({keepInputs:true});updateProfileStatus();});
  $('#permitted-load').addEventListener('change',()=>{clearCalculatedRoute({keepInputs:true});syncPermittedMode({announce:true});updateProfileStatus();});
  $('#save-profile').addEventListener('click',saveProfile);$('#clear-route').addEventListener('click',()=>clearCalculatedRoute({keepInputs:false}));$('#route-confirmed').addEventListener('change',updateReadiness);$('#start-guidance').addEventListener('click',startGuidance);$('#stop-guidance').addEventListener('click',()=>stopGuidance());$('#recenter').addEventListener('click',()=>{if(state.latestPosition&&state.map)state.map.setView([state.latestPosition.coords.latitude,state.latestPosition.coords.longitude],16);});$('#fit-route').addEventListener('click',()=>state.routeLine&&state.map?.fitBounds(state.routeLine.getBounds(),{padding:[35,35]}));
- window.addEventListener('online',updateNetwork);window.addEventListener('offline',updateNetwork);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&state.watchId!==null&&!state.wakeLock)void requestWakeLock();});window.addEventListener('beforeunload',()=>stopGuidance(''));window.addEventListener('dl-native-pause',()=>{if(state.watchId!==null||document.body.classList.contains('drive-mode'))stopGuidance('Guidance paused while the app was hidden. Restart when safely in the foreground.');});window.addEventListener('dl-native-voice-unavailable',()=>guidanceWarning('Voice is unavailable. Stop safely before checking on-screen directions.'));
+ window.addEventListener('online',updateNetwork);window.addEventListener('offline',updateNetwork);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&state.watchId===null)refreshParkedReview();if(document.visibilityState==='visible'&&state.watchId!==null&&!state.wakeLock)void requestWakeLock();});window.addEventListener('beforeunload',()=>stopGuidance(''));window.addEventListener('dl-native-pause',()=>{if(state.watchId!==null||document.body.classList.contains('drive-mode'))stopGuidance('Guidance paused while the app was hidden. Restart when safely in the foreground.');});window.addEventListener('dl-native-voice-unavailable',()=>guidanceWarning('Voice is unavailable. Stop safely before checking on-screen directions.'));
 }
 
 function boot(){

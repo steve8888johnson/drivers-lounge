@@ -48,6 +48,8 @@ test('two aligned providers return a high-confidence route candidate',async()=>{
  assert.equal(calls[1].input.destination.lng,end[1]);
  assert.equal(result.crossCheck.status,'aligned');
  assert.equal(result.route.guidanceEligible,true);
+ const {hasIndependentlyVerifiedGuidance}=await import('../src/assets/routing/ui-core.mjs');
+ assert.equal(hasIndependentlyVerifiedGuidance(JSON.parse(JSON.stringify(result.route))),true);
  assert.equal(result.crossCheck.primaryIntegrity.status,'clear');
  assert.equal(result.crossCheck.secondaryIntegrity.status,'clear');
  assert.equal(JSON.stringify(result).includes('here-secret'),false);
