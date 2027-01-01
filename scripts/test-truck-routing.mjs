@@ -14,7 +14,7 @@ const profile={heightFt:13,heightIn:6,widthFt:8,widthIn:6,overallLengthFt:72,tra
 const points=[[32.7767,-96.797],[32.9,-96.7],[33.1,-96.5]];
 const polyline=encode(points);
 const herePayload={routes:[{id:'route-1',sections:[{polyline,travelSummary:{length:12345,duration:900,baseDuration:840},turnByTurnActions:[{action:'depart',instruction:'Head north',offset:0,length:500,duration:40},{action:'turn',instruction:'Turn right onto I-30',offset:1,length:11845,duration:860}],notices:[]}]}]};
-const tomtomPayload={routes:[{summary:{lengthInMeters:12345,travelTimeInSeconds:900,trafficDelayInSeconds:60},legs:[{points:points.map(([latitude,longitude])=>({latitude,longitude}))}],sections:[{sectionType:'SPEED_LIMIT',startPointIndex:0,endPointIndex:1,maxSpeedLimitInKmh:105},{sectionType:'LANES',startPointIndex:1,endPointIndex:2,lanes:[{directions:['STRAIGHT'],follow:'STRAIGHT'}],laneSeparators:[]}],guidance:{instructions:[{routeOffsetInMeters:0,travelTimeInSeconds:0,point:{latitude:points[0][0],longitude:points[0][1]},pointIndex:0,instructionType:'DEPART',maneuver:'DEPART',message:'Leave Dallas'},{routeOffsetInMeters:500,travelTimeInSeconds:40,point:{latitude:points[1][0],longitude:points[1][1]},pointIndex:1,instructionType:'TURN',maneuver:'TURN_RIGHT',message:'Turn right onto I-30',street:'I-30'},{routeOffsetInMeters:12345,travelTimeInSeconds:900,point:{latitude:points[2][0],longitude:points[2][1]},pointIndex:2,instructionType:'ARRIVE',maneuver:'ARRIVE',message:'You have arrived'}]}}]};
+const tomtomPayload={routes:[{summary:{lengthInMeters:12345,travelTimeInSeconds:900,trafficDelayInSeconds:60},legs:[{points:points.map(([latitude,longitude])=>({latitude,longitude}))}],sections:[{sectionType:'TRAVEL_MODE',startPointIndex:0,endPointIndex:2,travelMode:'truck'},{sectionType:'SPEED_LIMIT',startPointIndex:0,endPointIndex:1,maxSpeedLimitInKmh:105},{sectionType:'LANES',startPointIndex:1,endPointIndex:2,lanes:[{directions:['STRAIGHT'],follow:'STRAIGHT'}],laneSeparators:[]}],guidance:{instructions:[{routeOffsetInMeters:0,travelTimeInSeconds:0,point:{latitude:points[0][0],longitude:points[0][1]},pointIndex:0,instructionType:'DEPART',maneuver:'DEPART',message:'Leave Dallas'},{routeOffsetInMeters:500,travelTimeInSeconds:40,point:{latitude:points[1][0],longitude:points[1][1]},pointIndex:1,instructionType:'TURN',maneuver:'TURN_RIGHT',message:'Turn right onto I-30',street:'I-30'},{routeOffsetInMeters:12345,travelTimeInSeconds:900,point:{latitude:points[2][0],longitude:points[2][1]},pointIndex:2,instructionType:'ARRIVE',maneuver:'ARRIVE',message:'You have arrived'}]}}]};
 
 test('truck profile normalizes and converts HERE provider units',()=>{const normalized=normalizeTruckProfile(profile);assert.equal(normalized.heightInches,162);assert.equal(normalized.widthInches,102);assert.equal(normalized.trailerCount,1);const validation=validateTruckProfile(normalized);assert.equal(validation.ready,true);const params=toHereVehicleParams(normalized);assert.equal(params['vehicle[height]'],'411');assert.equal(params['vehicle[width]'],'259');assert.equal(params['vehicle[axleCount]'],'5');assert.equal(params['vehicle[commercial]'],'true');assert.match(params['vehicle[weightPerAxleGroup]'],/^single:\d+,tandem:\d+$/)});
 
@@ -113,7 +113,7 @@ test('TomTom response normalizes into guidance, lanes and speed limits',()=>{con
 
 test('HERE route request includes full commercial profile and safe baseline avoids',()=>{const url=buildHereRouteURL({origin:{lat:32.7,lng:-96.8},destination:{lat:29.7,lng:-95.3},profile},'server-secret');assert.equal(url.searchParams.get('transportMode'),'truck');assert.equal(url.searchParams.get('vehicle[height]'),'411');assert.equal(url.searchParams.get('vehicle[currentWeight]'),String(Math.round(78000*0.45359237)));assert.equal(url.searchParams.get('vehicle[commercial]'),'true');assert.equal(url.searchParams.get('avoid[features]'),'dirtRoad,uTurns');assert.equal(url.searchParams.get('apiKey'),'server-secret');assert.equal(url.searchParams.get('units'),'imperial')});
 
-test('TomTom route request includes truck profile without weakening restrictions',()=>{const url=buildTomTomRouteURL({origin:{lat:32.7,lng:-96.8},destination:{lat:29.7,lng:-95.3},profile:{...profile,avoidTolls:true,hazmatCategories:['gas']}},'server-secret');assert.equal(url.searchParams.get('travelMode'),'truck');assert.equal(url.searchParams.get('vehicleNumberOfAxles'),'5');assert.equal(url.searchParams.get('vehicleCommercial'),'true');assert.deepEqual(url.searchParams.getAll('avoid'),['unpavedRoads','tollRoads']);assert.deepEqual(url.searchParams.getAll('sectionType'),['lanes','speedLimit','traffic']);assert.deepEqual(url.searchParams.getAll('vehicleLoadType'),['USHazmatClass2']);assert.equal(url.searchParams.get('key'),'server-secret')});
+test('TomTom route request includes truck profile without weakening restrictions',()=>{const url=buildTomTomRouteURL({origin:{lat:32.7,lng:-96.8},destination:{lat:29.7,lng:-95.3},profile:{...profile,avoidTolls:true,hazmatCategories:['gas']}},'server-secret');assert.equal(url.searchParams.get('travelMode'),'truck');assert.equal(url.searchParams.get('vehicleNumberOfAxles'),'5');assert.equal(url.searchParams.get('vehicleCommercial'),'true');assert.deepEqual(url.searchParams.getAll('avoid'),['unpavedRoads','carpools','tollRoads']);assert.deepEqual(url.searchParams.getAll('sectionType'),['lanes','speedLimit','traffic','travelMode','carpool']);assert.deepEqual(url.searchParams.getAll('vehicleLoadType'),['USHazmatClass2']);assert.equal(url.searchParams.get('key'),'server-secret')});
 
 test('HERE server adapter geocodes, routes and returns only normalized data',async()=>{let calls=0;const fetcher=async url=>{calls++;const href=String(url);if(href.includes('geocode.search.hereapi.com')){const isDallas=href.includes('Dallas');return new Response(JSON.stringify({items:[{title:isDallas?'Dallas, TX':'Houston, TX',resultType:'locality',position:isDallas?{lat:32.7767,lng:-96.797}:{lat:29.7604,lng:-95.3698},scoring:{queryScore:.99}}]}),{status:200,headers:{'content-type':'application/json'}})}return new Response(JSON.stringify(herePayload),{status:200,headers:{'content-type':'application/json'}})};const result=await calculateTruckRoute({origin:{address:'Dallas, TX'},destination:{address:'Houston, TX'},profile},{fetcher,apiKey:'test-key'});assert.equal(calls,3);assert.equal(result.origin.label,'Dallas, TX');assert.equal(result.destination.label,'Houston, TX');assert.equal(result.route.providerRouteId,'route-1');assert.equal(JSON.stringify(result).includes('test-key'),false)});
 
@@ -188,4 +188,35 @@ test('only server options widen the provider search and the response size stays 
    assert.ok(result.alternatives.every(a=>a.result.stopAudit.status==='clear'));
   }
  }
+});
+
+test('TomTom requires contiguous truck mode coverage for every alternative',()=>{
+ const segment=(startPointIndex,endPointIndex,travelMode='truck')=>({sectionType:'TRAVEL_MODE',startPointIndex,endPointIndex,travelMode});
+ const check=(sections,mode='truck')=>{
+  const payload=structuredClone(tomtomPayload);
+  payload.report={effectiveSettings:[{key:'travelMode',value:mode},{key:'irrelevant',value:'private test value'}]};
+  payload.routes.push({...structuredClone(payload.routes[0]),sections});
+  return normalizeTomTomRoute(payload,profile,1);
+ };
+ const good=check([segment(1,2),segment(0,1)]);
+ assert.equal(good.truckCoverage.confirmed,true);
+ assert.equal(good.truckCoverage.sections,2);
+ assert.equal(good.guidanceEligible,true);
+ assert.equal(JSON.stringify(good).includes('private test value'),false);
+ for(const sections of [[],[segment(0,1)],[segment(1,2)],[segment(0,3)],[segment(0,0),segment(0,2)],[segment(0,2),segment(1,2)],[segment(null,2)],[segment(0,1.5)]]){
+  const result=check(sections);
+  assert.equal(result.guidanceEligible,false);
+  assert.ok(result.criticalNotices.some(n=>n.code==='truckModeUnconfirmed'));
+ }
+ for(const mode of ['car','other','',null]){
+  const result=check([segment(0,1),segment(1,2,mode)]);
+  assert.equal(result.guidanceEligible,false);
+  assert.equal(result.truckCoverage.nonTruck,1);
+  assert.ok(result.criticalNotices.some(n=>n.code==='nonTruckSection'));
+ }
+ assert.equal(check([segment(0,2)],'car').truckCoverage.confirmed,false);
+ const hov=check([segment(0,2),{sectionType:'CARPOOL',startPointIndex:0,endPointIndex:1}]);
+ assert.equal(hov.guidanceEligible,false);
+ assert.equal(hov.truckCoverage.carpool,1);
+ assert.ok(hov.criticalNotices.some(n=>n.code==='carpoolEligibilityUnverified'));
 });

@@ -2,7 +2,7 @@ import'./guidance-guard.mjs';
 import'./guidance-progress-guard.mjs';
 import'./road-context-ui.mjs';
 import'./route-cross-check-ui.mjs';
-import'./route-stop-adapter.mjs';
+import{looksLikePin}from'./route-stop-adapter.mjs';
 
 const ENDPOINT='/api/truck-location-search';
 const MIN_QUERY=3;
@@ -36,16 +36,17 @@ function createController(input){
   panel.hidden=!results.length;input.setAttribute('aria-expanded',String(results.length>0));markActive();
  }
  async function search(){
-  const query=input.value.trim();lastQuery=query;if(query.length<MIN_QUERY){results=[];close();return;}
+  const query=input.value.trim();lastQuery=query;if(query.length<MIN_QUERY||looksLikePin(query)||/^[+\-−]?\d{1,3}\.\d*$/.test(query)){results=[];close();return;}
   if(abort)abort.abort();abort=new AbortController();render('Searching commercial addresses and facilities…');
   try{
    const response=await fetch(ENDPOINT,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({query}),signal:abort.signal});
-   const payload=await response.json().catch(()=>({error:'Location search returned an unreadable response.'}));if(query!==lastQuery)return;
+   const payload=await response.json().catch(()=>({error:'Location search returned an unreadable response.'}));if(query!==lastQuery||query!==input.value.trim())return;
    if(!response.ok)throw Error(payload.error||'Location search failed.');results=Array.isArray(payload.results)?payload.results:[];active=-1;render(results.length?'':'No matching U.S. address or facility found. Add a street number, ZIP code or facility name.');
   }catch(error){if(error.name==='AbortError')return;results=[];render(error.message||'Location search is unavailable. You can still type a full address.');}
  }
  input.addEventListener('input',()=>{
   if(selecting)return;
+  if(looksLikePin(input.value)){lastQuery=input.value.trim();results=[];close();}
   delete input.dataset.selectedLat;delete input.dataset.selectedLng;delete input.dataset.selectedLabel;delete input.dataset.selectedType;delete input.dataset.selectedPrecise;delete input.dataset.selectedConfidence;delete input.dataset.selectedId;
   clearTimeout(timer);timer=setTimeout(search,DEBOUNCE_MS);
  });

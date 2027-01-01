@@ -6,7 +6,7 @@ import{applyCommercialRouteAudit,auditCommercialRoute}from'../src/assets/routing
 const profile={heightFt:13,heightIn:6,heightInches:162,widthFt:8,widthIn:6,widthInches:102,overallLengthFt:72,trailerLengthFt:53,grossWeightLb:80000,currentWeightLb:78000,axleCount:5,trailerAxleCount:2,trailerCount:1,singleAxleGroupLb:12000,tandemAxleGroupLb:34000,tripleAxleGroupLb:0,hazmatCategories:[],routePreference:'fast'};
 const baseRoute=(geometry,steps,distanceMeters=10000)=>({schema:'dl-commercial-route/v1',provider:'Test provider',routeClass:'commercial-restriction-aware',calculatedAt:new Date().toISOString(),profile,distanceMeters,durationSeconds:900,baseDurationSeconds:850,geometry,steps,notices:[],criticalNotices:[],guidanceEligible:true});
 
-const texasTomTomPayload={routes:[{summary:{lengthInMeters:385000,travelTimeInSeconds:13400,trafficDelayInSeconds:300},legs:[{points:[{latitude:32.7767,longitude:-96.797},{latitude:31.5,longitude:-96.1},{latitude:29.7604,longitude:-95.3698}]}],sections:[{sectionType:'SPEED_LIMIT',startPointIndex:0,endPointIndex:2,maxSpeedLimitInKmh:105}],guidance:{instructions:[{routeOffsetInMeters:0,travelTimeInSeconds:0,point:{latitude:32.7767,longitude:-96.797},pointIndex:0,maneuver:'DEPART',message:'Leave Dallas',street:'I-45'},{routeOffsetInMeters:385000,travelTimeInSeconds:13400,point:{latitude:29.7604,longitude:-95.3698},pointIndex:2,maneuver:'ARRIVE',message:'Arrive Houston',street:'I-45'}]}}]};
+const texasTomTomPayload={routes:[{summary:{lengthInMeters:385000,travelTimeInSeconds:13400,trafficDelayInSeconds:300},legs:[{points:[{latitude:32.7767,longitude:-96.797},{latitude:31.5,longitude:-96.1},{latitude:29.7604,longitude:-95.3698}]}],sections:[{sectionType:'TRAVEL_MODE',startPointIndex:0,endPointIndex:2,travelMode:'truck'},{sectionType:'SPEED_LIMIT',startPointIndex:0,endPointIndex:2,maxSpeedLimitInKmh:105}],guidance:{instructions:[{routeOffsetInMeters:0,travelTimeInSeconds:0,point:{latitude:32.7767,longitude:-96.797},pointIndex:0,maneuver:'DEPART',message:'Leave Dallas',street:'I-45'},{routeOffsetInMeters:385000,travelTimeInSeconds:13400,point:{latitude:29.7604,longitude:-95.3698},pointIndex:2,maneuver:'ARRIVE',message:'Arrive Houston',street:'I-45'}]}}]};
 
 test('independent audit blocks a New York City commercial parkway',()=>{
  const route=baseRoute([[40.82,-73.91],[40.66,-73.85]],[{road:'Belt Parkway',instruction:'Continue',lengthMeters:10000,geometryIndex:0}]);
@@ -161,4 +161,31 @@ test('White House access review distinguishes named streets from a sign or a nea
  const checked=auditCommercialRoute(through,profile,{origin:{lat:38.8979,lng:-77.0366,label}});
  assert.deepEqual(checked.criticalNotices[0].stopRoles,['origin']);
  assert.equal(checked.criticalNotices[0].code,'whiteHouseAccessUnverified');
+});
+
+test('Florida express lanes and the Pulaski Skyway are independent truck checks at the maneuver',async()=>{
+ const {reviewPresentation}=await import('../src/assets/routing/ui-core.mjs');
+ const south=[25.8109,-80.2059],north=[40.7083,-74.177];
+ const check=(road,geometryIndex,profileToUse=profile,signOnly=false)=>applyCommercialRouteAudit(
+   baseRoute([south,north],[{road,geometryIndex,signOnly,lengthMeters:10000}]),profileToUse);
+ for(const [code,i,names] of [
+  ['florida95TruckRestriction',0,['I-95 Express Toll','95 Express','Interstate 95 Express Lanes N']],
+  ['pulaskiTruckRestriction',1,['Pulaski Skwy N','Pulaski Skyway','Pulaski Skyway South']]
+ ]){
+  for(const name of names){
+   const result=check(name,i);
+   assert.equal(result.guidanceEligible,false);
+   assert.equal(result.criticalNotices[0].code,code);
+   assert.equal(result.criticalNotices[0].geometryIndex,i);
+   assert.equal(check(name,1-i).guidanceEligible,true);
+   assert.equal(check(name,i,profile,true).guidanceEligible,true);
+   const view=reviewPresentation({crossCheck:{status:'blocked',secondary:{criticalNoticeCodes:[code]}}});
+   assert.equal(view.showSteps,false);
+   assert.match(view.message,/95 Express|Pulaski/);
+  }
+ }
+ for(const name of ['I-95','I-95 N','I-95 Expressway','Turn toward 95 Express','I-95 Exit 7'])assert.equal(check(name,0).guidanceEligible,true);
+ for(const name of ['Pulaski Hwy','US-1 Truck','US-9 N','Exit for Pulaski Skyway'])assert.equal(check(name,1).guidanceEligible,true);
+ assert.equal(check('I-95 Express Toll',0,{axleCount:2,trailerCount:0}).guidanceEligible,true);
+ assert.equal(check('I-95 Express Toll',0,{axleCount:2,trailerCount:1}).guidanceEligible,false);
 });

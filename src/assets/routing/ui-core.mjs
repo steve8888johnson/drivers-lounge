@@ -81,7 +81,15 @@ export function reviewPresentation(route){
  let message='Guidance locked. The dashed line is for parked review only. Check the notices before recalculating.';
  const access=route?.crossCheck?.accessReview;
  const restriction=stopHint(access?.restrictions),turn=stopHint(access?.uTurns);
- if(codes.has('whiteHouseAccessUnverified')){
+ if(codes.has('truckModeUnconfirmed')||codes.has('nonTruckSection')){
+  message='Guidance locked. Truck routing was not confirmed over the whole trip. Recalculate while parked and check any additional restrictions.';
+ }else if(codes.has('florida95TruckRestriction')){
+  message='Guidance locked. A candidate uses South Florida 95 Express lanes. Confirm a route that permits this truck.';
+ }else if(codes.has('pulaskiTruckRestriction')){
+  message='Guidance locked. A candidate uses the Pulaski Skyway. Confirm a permitted truck crossing and review any NYC trailer restrictions.';
+ }else if(codes.has('carpoolEligibilityUnverified')){
+  message='Guidance locked. A candidate requires carpool lane access. Confirm a truck route without that section.';
+ }else if(codes.has('whiteHouseAccessUnverified')){
   message='Guidance locked. White House access is restricted. Confirm the authorized delivery location and access instructions with the receiving office.';
  }else if(codes.has('nycTrailerAccessUnverified')){
   message='Guidance locked. Confirm local access for this trailer length with NYC DOT. Check the truck route, any permit or exception, and all road warnings.';

@@ -45,7 +45,8 @@ function summarize({rank,result},issuesOnly=false){
   }
   roads.set(name,entry);
  }
- return{rank,length,time,start:point(start),end:point(end),issues,roads:[...roads.values()].sort((a,b)=>b.meters-a.meters)};
+ const coverage=result.route.truckCoverage;
+ return{rank,length,time,...(coverage?{truckCoverage:coverage}:{}),start:point(start),end:point(end),issues,roads:[...roads.values()].sort((a,b)=>b.meters-a.meters)};
 }
 function furthest(source,target){
  const path=source.geometry,other=target.geometry;

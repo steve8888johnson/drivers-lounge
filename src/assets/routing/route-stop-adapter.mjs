@@ -3,6 +3,22 @@ const SELECTION_KEYS=['selectedLat','selectedLng','selectedLabel','selectedType'
 const finite=value=>{const number=Number(value);return Number.isFinite(number)?number:null};
 const clean=value=>String(value??'').replace(/[\u0000-\u001f\u007f]/g,' ').replace(/\s+/g,' ').trim();
 
+// Treat pasted decimal coordinates as pins, never as address searches.
+// Require enough precision to distinguish truck gates and keep signs/order.
+export function looksLikePin(value){
+ const text=String(value??'').trim();
+ return /^[+\-−]?\d{1,3}\.\d+\s*(?:[,;]|\s|$)/.test(text)||
+  /^[+\-−]?\d{1,3}\s*[,;]\s*[+\-−]?\d+(?:\.\d+)?$/.test(text);
+}
+export function gatePin(value){
+ const label=String(value??'').trim();
+ if(!looksLikePin(label))return null;
+ const match=/^([+-]?\d{1,2}\.\d{4,9})\s*,\s*([+-]?\d{1,3}\.\d{4,9})$/.exec(label);
+ if(!match||Math.abs(Number(match[1]))>90||Math.abs(Number(match[2]))>180)
+  throw Error('Use latitude, longitude in decimal degrees with at least four decimal places each. Check the signs and order.');
+ return {lat:Number(match[1]),lng:Number(match[2]),label};
+}
+
 export function selectedStopFromInput(input){
  if(!input)return null;
  const label=clean(input.value),selectedLabel=clean(input.dataset?.selectedLabel);
@@ -34,11 +50,14 @@ export function writeSelectedStop(input,selection){
  if(selection.id)input.dataset.selectedId=clean(selection.id);
 }
 
-export function transformTruckRouteRequest(body,{originInput,destinationInput}={}){
+export function transformTruckRouteRequest(body,{originInput,destinationInput,gatePinsConfirmed=false}={}){
  const request=body&&typeof body==='object'?structuredClone(body):{};
  const origin=selectedStopFromInput(originInput),destination=selectedStopFromInput(destinationInput);
- if(origin)request.origin=origin;
- if(destination)request.destination=destination;
+ for(const [side,input,selected] of [['origin',originInput,origin],['destination',destinationInput,destination]]){
+  const pin=gatePin(input?.value);
+  if(pin&&gatePinsConfirmed!==true)throw Error('Check the gate coordinates with dispatch and confirm them before calculating.');
+  if(pin||selected)request[side]=pin||selected;
+ }
  return request;
 }
 
@@ -73,6 +92,10 @@ export function installRouteStopRequestAdapter({root=globalThis.document,scope=g
    isRouteRequest=true;target=consensusRequestTarget(input,url);
    try{
     const parsed=JSON.parse(init.body),originInput=root.getElementById('origin'),destinationInput=root.getElementById('destination');
+    if([originInput,destinationInput].some(input=>looksLikePin(input?.value))){
+     // Legacy fetch requests cannot establish confirmation for a new pin.
+     return Promise.reject(Error('Confirm the gate pin in the route planner before calculating.'));
+    }
     init={...init,body:JSON.stringify(transformTruckRouteRequest(parsed,{originInput,destinationInput}))};
    }catch{/* The route endpoint performs its own JSON validation. */}
   }

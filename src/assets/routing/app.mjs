@@ -8,7 +8,7 @@ import{
 }from'./core.mjs';
 import{confirmDeparture}from'./departure-guard.mjs';
 import{reviewArrival,setReviewedRoute,currentVerification,reviewPresentation,formatLocalDateTimeInput,hasIndependentlyVerifiedGuidance,permittedModePresentation,truckRouteConsensusPath}from'./ui-core.mjs';
-import{dispatchRouteResponse,transformTruckRouteRequest}from'./route-stop-adapter.mjs';
+import{dispatchRouteResponse,transformTruckRouteRequest,looksLikePin,gatePin}from'./route-stop-adapter.mjs';
 
 if(!document.querySelector('link[data-routing-polish]')){
  const polish=document.createElement('link');polish.rel='stylesheet';polish.href='/assets/routing/routing-polish.css';polish.dataset.routingPolish='true';document.head.append(polish);
@@ -146,11 +146,17 @@ function updateReadiness(){
  const ready=items.every(item=>item.ok||item.warning)&&hasIndependentlyVerifiedGuidance(state.route)&&routeFresh()&&Boolean(state.map);$('#readiness-chip').textContent=ready?'Ready for parked review':'Not ready';$('#readiness-chip').className=`status-chip ${ready?'good':'warning'}`;$('#readiness-heading').textContent=ready?'Route candidate ready for parked review':state.route?'Live guidance is locked':'Complete the route and profile';
  const confirmed=$('#route-confirmed').checked;$('#start-guidance').disabled=checkingDeparture||!(ready&&confirmed);return ready;
 }
+let confirmedStops='';
+const gateKey=()=>JSON.stringify([$('#origin').value,$('#destination').value]);
+function resetGatePins(){
+ confirmedStops='';$('#confirm-gate-pins').checked=false;
+ $('#gate-pin-option').hidden=![$('#origin'),$('#destination')].some(input=>looksLikePin(input.value));
+}
 function clearCalculatedRoute({keepInputs=true}={}){
  clearTimeout(reviewTimer);state.requestRevision++;
  stopGuidance('');state.route=null;state.origin=null;state.destination=null;state.cumulative=[];$('#route-review').hidden=true;$('#route-confirmed').checked=false;$('#fit-route').disabled=true;$('#map-empty').hidden=false;mapMessage('');
  for(const layerName of['routeLine','startMarker','endMarker','truckMarker']){const layer=state[layerName];if(layer&&state.map)state.map.removeLayer(layer);state[layerName]=null;}
- if(!keepInputs){$('#origin').value='';$('#destination').value='';state.originCoordinate=null;}
+ if(!keepInputs){$('#origin').value='';$('#destination').value='';state.originCoordinate=null;resetGatePins();}
  setReviewedRoute(null);document.dispatchEvent(new CustomEvent('routing-review-cleared'));setStatus('No route has been calculated.');updateReadiness();
 }
 
@@ -190,11 +196,16 @@ async function calculateRoute(event){
  if($('#permitted-load').checked){setStatus(permittedModePresentation(true).status,'warning');window.location.assign('/permitted-loads');return;}
  const validation=validateCurrentProfile();if(!validation.ready){$('#profile-editor').hidden=false;$('#profile-toggle').setAttribute('aria-expanded','true');setStatus(validation.errors[0],'bad');updateReadiness();return;}
  const originText=$('#origin').value.trim(),destinationText=$('#destination').value.trim();if(!originText||!destinationText){setStatus('Enter an origin and destination.','bad');return;}
+ const gatePinsConfirmed=$('#confirm-gate-pins').checked&&confirmedStops===gateKey();
+ try{
+  const pins=[gatePin(originText),gatePin(destinationText)];
+  if(pins.some(Boolean)&&!gatePinsConfirmed){resetGatePins();throw Error('Confirm each pasted gate pin with dispatch before calculating.');}
+ }catch(error){setStatus(error.message,'bad');return;}
  clearCalculatedRoute({keepInputs:true});const revision=state.requestRevision;state.calculating=true;setLoading(true);setStatus('Comparing routes from two commercial providers…');mapMessage('Checking the supplied truck profile and commercial road restrictions.');
  try{
   const localDeparture=$('#departure-time').value;
   const departureTime=localDeparture?new Date(localDeparture).toISOString():null;
-  const request=transformTruckRouteRequest({origin:state.originCoordinate||{address:originText},destination:{address:destinationText},departureTime,profile:validation.profile},{originInput:$('#origin'),destinationInput:$('#destination')});
+  const request=transformTruckRouteRequest({origin:state.originCoordinate||{address:originText},destination:{address:destinationText},departureTime,profile:validation.profile},{originInput:$('#origin'),destinationInput:$('#destination'),gatePinsConfirmed});
   if(!$('#address-audit-option').hidden&&$('#check-addresses').checked)request.previewAddressAudit=true;
   const response=await fetch(truckRouteConsensusPath,{method:'POST',cache:'no-store',headers:{'content-type':'application/json'},body:JSON.stringify(request)});
   const payload=await response.json().catch(()=>null);
@@ -259,13 +270,19 @@ function stopGuidance(message='Guidance stopped.'){
 
 function useCurrentLocation(){
  if(!navigator.geolocation){setStatus('This browser does not provide location access.','bad');return;}
- setStatus('Requesting precise current location…');navigator.geolocation.getCurrentPosition(position=>{clearCalculatedRoute();state.originCoordinate={lat:position.coords.latitude,lng:position.coords.longitude,label:'Current GPS location'};$('#origin').value='Current GPS location';setStatus(`Current location ready (GPS ±${Math.round(position.coords.accuracy)} m).`,'good');updateReadiness();if(state.map){state.map.setView([position.coords.latitude,position.coords.longitude],14);}},guidanceError,{enableHighAccuracy:true,maximumAge:5000,timeout:15000});
+ setStatus('Requesting precise current location…');navigator.geolocation.getCurrentPosition(position=>{clearCalculatedRoute();state.originCoordinate={lat:position.coords.latitude,lng:position.coords.longitude,label:'Current GPS location'};$('#origin').value='Current GPS location';resetGatePins();setStatus(`Current location ready (GPS ±${Math.round(position.coords.accuracy)} m).`,'good');updateReadiness();if(state.map){state.map.setView([position.coords.latitude,position.coords.longitude],14);}},guidanceError,{enableHighAccuracy:true,maximumAge:5000,timeout:15000});
 }
 function updateNetwork(){const badge=$('#network-badge');if(navigator.onLine){badge.textContent='Online';badge.className='status-chip good';}else{badge.textContent='Offline · review only';badge.className='status-chip bad';mapMessage('Offline: new route calculation and live restriction checks are unavailable. Saved permit packets remain available.','bad');}}
 
 function bind(){
- $('#route-form').addEventListener('submit',calculateRoute);$('#swap-stops').addEventListener('click',()=>{const origin=$('#origin').value;$('#origin').value=$('#destination').value;$('#destination').value=origin;state.originCoordinate=null;clearCalculatedRoute({keepInputs:true});updateReadiness();});
+ $('#route-form').addEventListener('submit',calculateRoute);$('#swap-stops').addEventListener('click',()=>{const origin=$('#origin').value;$('#origin').value=$('#destination').value;$('#destination').value=origin;state.originCoordinate=null;resetGatePins();clearCalculatedRoute({keepInputs:true});updateReadiness();});
  $('#use-location').addEventListener('click',useCurrentLocation);$('#origin').addEventListener('input',()=>{if($('#origin').value!=='Current GPS location')state.originCoordinate=null;clearCalculatedRoute({keepInputs:true});updateReadiness();});$('#destination').addEventListener('input',()=>{clearCalculatedRoute({keepInputs:true});updateReadiness();});
+ resetGatePins();
+ for(const input of [$('#origin'),$('#destination')])input.addEventListener('input',resetGatePins);
+ $('#confirm-gate-pins').addEventListener('change',()=>{
+  confirmedStops=$('#confirm-gate-pins').checked?gateKey():'';
+  clearCalculatedRoute({keepInputs:true});
+ });
  $('#profile-toggle').addEventListener('click',()=>{const editor=$('#profile-editor'),open=editor.hidden;editor.hidden=!open;$('#profile-toggle').setAttribute('aria-expanded',String(open));});$('#show-profile').addEventListener('click',()=>{$('#profile-editor').hidden=false;$('#profile-toggle').setAttribute('aria-expanded','true');$('#profile-toggle').scrollIntoView({behavior:'smooth'});});
  $('#vehicle-preset').addEventListener('change',event=>applyPreset(event.target.value));$('#hazmat-enabled').addEventListener('change',()=>{$('#hazmat-editor').hidden=!$('#hazmat-enabled').checked;updateProfileStatus();});
  for(const element of $$('#profile-editor input:not(#permitted-load),#profile-editor select,#avoid-tolls,#route-preference,#departure-time'))for(const event of['input','change'])element.addEventListener(event,()=>{clearCalculatedRoute({keepInputs:true});updateProfileStatus();});

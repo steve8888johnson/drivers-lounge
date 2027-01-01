@@ -130,6 +130,9 @@ export function dispatchRequest(check={},payload={}){
  if(Number.isFinite(profile.trailerLengthFt)&&profile.trailerLengthFt>0)specs.push(profile.trailerLengthFt+' ft trailer');
  if(Number.isFinite(profile.grossWeightLb)&&profile.grossWeightLb>0)specs.push(profile.grossWeightLb.toLocaleString('en-US')+' lb gross');
  if(specs.length)lines.push('Truck profile — '+specs.join(', ')+'.');
+ if(codes.has('florida95TruckRestriction'))lines.push('Confirm an eligible truck corridor outside the South Florida 95 Express lanes.');
+ if(codes.has('pulaskiTruckRestriction'))lines.push('Confirm a truck crossing that avoids the Pulaski Skyway.');
+ if(codes.has('carpoolEligibilityUnverified'))lines.push('Verify a route without carpool-only lanes.');
  if(codes.has('whiteHouseAccessUnverified'))lines.push('Obtain the authorized delivery location and access instructions from the White House receiving office.');
  if(codes.has('nycTrailerAccessUnverified'))lines.push('Confirm the designated truck route and applicable permit or exception with NYC DOT for '+(roles('nycTrailerAccessUnverified').join(' and ')||'the NYC stop')+'.');
  for(const side of affected){

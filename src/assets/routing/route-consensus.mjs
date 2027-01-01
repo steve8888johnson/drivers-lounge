@@ -286,6 +286,7 @@ export function applyRouteConsensus(primaryResult,secondaryResult,options={}){
     distanceMeters:positive(secondaryResult?.route?.distanceMeters),
     durationSeconds:positive(secondaryResult?.route?.durationSeconds),
     guidanceEligible:Boolean(secondaryResult?.route?.guidanceEligible),
+    ...(secondaryResult?.route?.truckCoverage?{truckCoverage:secondaryResult.route.truckCoverage}:{}),
     criticalNoticeCodes:(secondaryResult?.route?.criticalNotices||[]).map(n=>n.code).filter(Boolean).slice(0,12),
     criticalNoticeCount:(secondaryResult?.route?.criticalNotices||[]).length
    }

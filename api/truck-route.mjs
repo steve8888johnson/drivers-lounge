@@ -117,8 +117,8 @@ export function buildTomTomRouteURL({origin,destination,profile,departureTime},a
  for(const[key,value]of Object.entries(params))url.searchParams.set(key,String(value));
  for(const[key,value]of Object.entries(vehicle.params))url.searchParams.set(key,value);
  for(const type of vehicle.loadTypes)url.searchParams.append('vehicleLoadType',type);
- url.searchParams.append('avoid','unpavedRoads');if(validation.profile.avoidTolls)url.searchParams.append('avoid','tollRoads');
- for(const type of['lanes','speedLimit','traffic'])url.searchParams.append('sectionType',type);
+ url.searchParams.append('avoid','unpavedRoads');url.searchParams.append('avoid','carpools');if(validation.profile.avoidTolls)url.searchParams.append('avoid','tollRoads');
+ for(const type of['lanes','speedLimit','traffic','travelMode','carpool'])url.searchParams.append('sectionType',type);
  return url;
 }
 

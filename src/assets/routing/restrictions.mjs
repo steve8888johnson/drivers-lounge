@@ -1,10 +1,12 @@
 import {boroughAt} from './nyc-stop.mjs';
-const AUDIT_VERSION='2027-01-01.3';
+const AUDIT_VERSION='2027-01-01.4';
 const NYC_BOUNDS={south:40.47,west:-74.30,north:40.95,east:-73.65};
 const BOSTON_BOUNDS={south:42.24,west:-71.24,north:42.45,east:-70.95};
 const BALTIMORE_BOUNDS={south:39.14,west:-76.82,north:39.42,east:-76.42};
 
 const SOURCES=Object.freeze({
+  florida95:{agency:'Florida 95 Express',title:'Truck restrictions on 95 Express',url:'https://95express.com/faqs/',verified:'2027-01-01'},
+  pulaski:{agency:'New Jersey Department of Transportation',title:'US 1 and 9 restricted access',url:'https://www.nj.gov/transportation/refdata/traffic_orders/access/rt1_9.shtm',verified:'2027-01-01'},
   nycBoundaries:{agency:'NYC Department of City Planning',title:'Borough boundaries including water',url:'https://data.cityofnewyork.us/City-Government/Borough-Boundaries/wh2p-dxnf',verified:'2027-01-01'},
   whiteHouse:{agency:'National Park Service',title:'White House access and circulation',url:'https://parkplanning.nps.gov/showFile.cfm?projectID=133780&sfid=823750#page=28',verified:'2027-01-01'},
   whiteHouseAuthority:{agency:'U.S. Government Publishing Office',title:'31 CFR Part 413, White House vehicle access',url:'https://www.govinfo.gov/content/pkg/CFR-2025-title31-vol2/xhtml/CFR-2025-title31-vol2-part413.html',verified:'2027-01-01'},
@@ -82,6 +84,8 @@ function identifiedCityStop(stop){
 }
 // Disambiguate the named streets geographically. The rectangle itself
 // never establishes a closure, a public entrance or an authorized route.
+const MIAMI_95_AREA={south:25.75,north:26.42,west:-80.29,east:-80.04};
+const PULASKI_AREA={south:40.68,north:40.76,west:-74.21,east:-74.04};
 const WHITE_HOUSE_AREA={south:38.893,north:38.902,west:-77.043,east:-77.031};
 const executiveAvenue=road=>/^(?:e|east|w|west) executive (?:ave|avenue)(?: n ?w)?$/.test(fold(road));
 function executiveStop(stop){
@@ -99,7 +103,15 @@ export function auditCommercialRoute(route,profile={},stops={}){
   for(const step of route?.steps||[]){
     const roadRaw=String(step?.road||'').trim(),road=restrictionRoadName(roadRaw);if(!road)continue;
     const before=matches.length;
-    if(executiveAvenue(road)&&Number.isInteger(step.geometryIndex)&&pointInBounds(route.geometry?.[step.geometryIndex],WHITE_HOUSE_AREA))
+    const at=Number.isInteger(step.geometryIndex)?route.geometry?.[step.geometryIndex]:step.coordinate;
+    // Apply only to the named roadway at this maneuver. A sign, a US-1
+    // truck route or the adjacent I-95 general lanes are different evidence.
+    if(!step.signOnly&&pointInBounds(at,PULASKI_AREA)&&/^(?:general |casimir )?pulaski (?:skyway|skwy|skywy)(?: (?:n|s|north|south|nb|sb))?$/.test(road))
+      matches.push(criticalNotice('pulaskiTruckRestriction','Truck access is restricted on the Pulaski Skyway. Verify a different truck route with NJDOT.','pulaski',roadRaw));
+    if(!step.signOnly&&pointInBounds(at,MIAMI_95_AREA)&&(positive(profile.axleCount)>=3||positive(profile.trailerCount)>0)&&
+     /^(?:(?:i|interstate(?: highway)?) ?)?95 (?:[ns] )?express(?: toll)?(?: lanes?)?(?: (?:n|s|north|south|nb|sb))?$/.test(road))
+      matches.push(criticalNotice('florida95TruckRestriction','South Florida 95 Express lanes restrict trucks with three or more axles and trailers. Confirm an eligible route.','florida95',roadRaw));
+    if(!step.signOnly&&executiveAvenue(road)&&Number.isInteger(step.geometryIndex)&&pointInBounds(route.geometry?.[step.geometryIndex],WHITE_HOUSE_AREA))
       matches.push(accessNotice(roadRaw));
     if(inNYC&&contains(road,NYC_ABSOLUTE))matches.push(criticalNotice('officialCommercialRoadProhibition',`Independent audit matched a New York City roadway that prohibits commercial vehicles: ${roadRaw}.`,'nyc',roadRaw));
     if(inNYC&&road.includes('grand central parkway'))matches.push(criticalNotice('officialCommercialRoadProhibition',`Grand Central Parkway has a narrow single-unit exception that this route candidate cannot prove. Guidance is blocked pending manual segment verification: ${roadRaw}.`,'nyc',roadRaw));

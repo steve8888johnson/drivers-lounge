@@ -41,6 +41,11 @@
         <label>Origin<div class="input-row"><input id="origin" name="origin" autocomplete="street-address" placeholder="Full address or verified facility" required><button type="button" id="use-location">Use GPS</button></div></label>
         <label>Destination<input id="destination" name="destination" autocomplete="street-address" placeholder="Full address or verified facility" required></label>
         <p class="legal-note">Choose an exact address, facility or GPS point for live guidance. A city, state or road-only match may be shown for planning but cannot start guidance.</p>
+        <p class="legal-note">For a dispatch-confirmed truck gate, paste latitude, longitude into either stop. Use at least four decimal places and check the minus sign for west.</p>
+        <div id="gate-pin-option" hidden>
+          <label class="check-row"><input type="checkbox" id="confirm-gate-pins" autocomplete="off"> I checked the pasted coordinates, stop order and truck entrances with dispatch.</label>
+          <p class="legal-note">Each pasted pin replaces that stop for a new route check. It will skip address lookup. All truck restrictions still apply.</p>
+        </div>
         <div class="two-column"><label>Departure<input id="departure-time" type="datetime-local"></label><label>Route preference<select id="route-preference"><option value="fast">Practical / fastest</option><option value="short">Shortest sensible route</option></select></label></div>
         <div id="address-audit-option" hidden>
           <label class="check-row"><input id="check-addresses" type="checkbox" autocomplete="off" aria-describedby="address-audit-help"> Cross-check typed addresses with TomTom</label>
