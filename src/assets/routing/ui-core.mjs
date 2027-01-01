@@ -1,3 +1,9 @@
+// ES module state belongs to this page. Another tab may prepare a different
+// route, and persistent storage may be unavailable or stale.
+let reviewedRoute=null;
+export function setReviewedRoute(route){reviewedRoute=route;}
+export function getReviewedRoute(){return reviewedRoute;}
+
 const pad=value=>String(value).padStart(2,'0');
 
 export function formatLocalDateTimeInput(value){

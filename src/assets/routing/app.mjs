@@ -6,7 +6,7 @@ import{
   validateTruckProfile
 }from'./core.mjs';
 import{confirmDeparture}from'./departure-guard.mjs';
-import{currentVerification,reviewPresentation,formatLocalDateTimeInput,hasIndependentlyVerifiedGuidance,permittedModePresentation,truckRouteConsensusPath}from'./ui-core.mjs';
+import{setReviewedRoute,currentVerification,reviewPresentation,formatLocalDateTimeInput,hasIndependentlyVerifiedGuidance,permittedModePresentation,truckRouteConsensusPath}from'./ui-core.mjs';
 import{dispatchRouteResponse,transformTruckRouteRequest}from'./route-stop-adapter.mjs';
 
 if(!document.querySelector('link[data-routing-polish]')){
@@ -16,7 +16,6 @@ if(!document.querySelector('link[data-routing-polish]')){
 const $=(selector,root=document)=>root.querySelector(selector);
 const $$=(selector,root=document)=>[...root.querySelectorAll(selector)];
 const PROFILE_KEY='dl-routing-profile-v1';
-const ROUTE_KEY='dl-routing-last-candidate-v1';
 let reviewTimer,checkingDeparture=false;
 
 const state={
@@ -151,7 +150,7 @@ function clearCalculatedRoute({keepInputs=true}={}){
  stopGuidance('');state.route=null;state.origin=null;state.destination=null;state.cumulative=[];$('#route-review').hidden=true;$('#route-confirmed').checked=false;$('#fit-route').disabled=true;$('#map-empty').hidden=false;mapMessage('');
  for(const layerName of['routeLine','startMarker','endMarker','truckMarker']){const layer=state[layerName];if(layer&&state.map)state.map.removeLayer(layer);state[layerName]=null;}
  if(!keepInputs){$('#origin').value='';$('#destination').value='';state.originCoordinate=null;}
- localStorage.removeItem(ROUTE_KEY);setStatus('No route has been calculated.');updateReadiness();
+ setReviewedRoute(null);document.dispatchEvent(new CustomEvent('routing-review-cleared'));setStatus('No route has been calculated.');updateReadiness();
 }
 
 function initMap(){
@@ -181,7 +180,7 @@ function renderReview(result){
  const stops=$('#resolved-stops');stops.replaceChildren();for(const[type,stop]of[['origin',state.origin],['destination',state.destination]]){const row=document.createElement('div');row.className=`resolved-stop ${type}`;const badge=document.createElement('b');badge.textContent=type==='origin'?'A':'B';const copy=document.createElement('span'),strong=document.createElement('strong'),small=document.createElement('small');strong.textContent=stop.label;small.textContent=`${stop.resultType||'location'} · confidence ${Math.round(Number(stop.confidence||1)*100)}%`;copy.append(strong,small);row.append(badge,copy);stops.append(row);}
  const noticeBox=$('#route-notices');noticeBox.className='notice-list';noticeBox.replaceChildren();for(const warning of result.profileWarnings||[])addNotice(noticeBox,warning,'warning');if(!state.route.notices.length)addNotice(noticeBox,'No provider notices were returned. This does not guarantee every restriction or temporary condition is known.');for(const notice of state.route.notices)addNotice(noticeBox,`${notice.title}${notice.code?` (${notice.code})`:''}`,notice.severity==='critical'||notice.blocking===true?'critical':'warning');
  const list=$('#maneuver-list');list.replaceChildren();for(const step of view.showSteps?state.route.steps:[]){const li=document.createElement('li'),copy=document.createElement('span'),strong=document.createElement('strong'),small=document.createElement('small'),distance=document.createElement('b');strong.textContent=step.instruction||'Continue';small.textContent=step.road||step.direction||'Road name unavailable';distance.textContent=step.lengthMeters?formatMiles(step.lengthMeters):'';copy.append(strong,small);li.append(copy,distance);list.append(li);}
- $('#route-confirmed').checked=false;$('#route-review').hidden=false;$('#route-review').scrollIntoView({behavior:'smooth',block:'start'});localStorage.setItem(ROUTE_KEY,JSON.stringify({route:state.route,origin:state.origin,destination:state.destination,savedAt:new Date().toISOString()}));
+ $('#route-confirmed').checked=false;$('#route-review').hidden=false;$('#route-review').scrollIntoView({behavior:'smooth',block:'start'});setReviewedRoute(state.route);
  const checked=hasIndependentlyVerifiedGuidance(state.route);
  setStatus(checked?'Cross-checked route ready for parked review.':'Parked review only: this route did not pass independent verification.',checked?'good':'bad');updateReadiness();
 }

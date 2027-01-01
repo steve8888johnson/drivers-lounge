@@ -120,3 +120,42 @@ test('only an independently clear route gets a solid line and maneuver list',asy
  }
  assert.match(reviewPresentation({...clear,criticalNotices:[{code:'violatedAvoidUTurns'}]}).message,/U-turn/);
 });
+
+test('separate navigation pages keep independent route state and ignore shared storage',async()=>{
+ const a=await import('../src/assets/routing/ui-core.mjs?tab=one');
+ const b=await import('../src/assets/routing/ui-core.mjs?tab=two');
+ const first=await verifiedRoute(),second=await verifiedRoute();
+ a.setReviewedRoute(first);b.setReviewedRoute(second);
+ assert.equal(a.getReviewedRoute(),first);
+ assert.equal(b.getReviewedRoute(),second);
+ b.setReviewedRoute(null);
+ assert.equal(b.getReviewedRoute(),null);
+ assert.equal(a.getReviewedRoute(),first);
+ for(const file of ['app','departure-guard','guidance-progress-guard','road-context-ui','guidance-event-bridge','route-incident-ui']){
+  const source=readFileSync(new URL('../src/assets/routing/'+file+'.mjs',import.meta.url),'utf8');
+  assert.doesNotMatch(source,/dl-routing-last-candidate-v1/);
+ }
+});
+
+test('the progress guard drops pending GPS callbacks after a route is replaced',async t=>{
+ const {setReviewedRoute}=await import('../src/assets/routing/ui-core.mjs');
+ const {installGuidanceProgressGuard}=await import('../src/assets/routing/guidance-progress-guard.mjs');
+ const active=await verifiedRoute();
+ let send,accepted=0,driving=true;
+ const scope={navigator:{geolocation:{watchPosition(callback){send=callback;return 123;}}}};
+ globalThis.window={addEventListener(){}};
+ globalThis.document={addEventListener(){},dispatchEvent(){},querySelector(){return null},body:{classList:{contains:()=>driving,remove(){}}}};
+ t.after(()=>{delete globalThis.document;delete globalThis.window;setReviewedRoute(null);});
+ setReviewedRoute(active);
+ assert.equal(installGuidanceProgressGuard({scope}),true);
+ assert.equal(scope.navigator.geolocation.watchPosition(()=>accepted++),123);
+ const fix={coords:{latitude:41,longitude:-104,accuracy:5},timestamp:Date.now()};
+ send(fix);
+ assert.equal(accepted,1);
+ setReviewedRoute(await verifiedRoute());
+ send(fix);
+ assert.equal(accepted,1);
+ driving=false;
+ send(fix);
+ assert.equal(accepted,1);
+});
