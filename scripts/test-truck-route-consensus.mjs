@@ -226,3 +226,36 @@ test('parked review locates restrictions and U-turns on the displayed pair, neve
  const {route}=await calculateConsensusTruckRoute({},{calculator,providers,policy:previewPolicy});
  assert.match(reviewPresentation(route).message,/restriction.*origin/);
 });
+
+test('middle samples distinguish a terminal disagreement from a sustained corridor difference',async()=>{
+ const {middleGap}=await import('../src/assets/routing/candidate-diagnostics.mjs');
+ const a=[[40,-75],[40.2,-75]],b=[[40,-75],[40.004,-75.006],[40.009,-75],[40.2,-75]];
+ assert.equal(middleGap(a,b).maxMeters,0);
+ assert.equal(middleGap(a,a).within150Pct,100);
+ assert.equal(middleGap(a,[[40,-75],[40.01,-75]]),null);
+ const c=[[40,-75],[40.1,-74.95],[40.2,-75]];
+ assert.ok(middleGap(a,c).p95Meters>3000);
+ assert.deepEqual(middleGap(a,c),middleGap(c,a));
+});
+test('separate preview geocoding reports a mismatch without moving either route',async()=>{
+ let calls=0;
+ const geocoder=async(stop,p)=>{
+  assert.equal(p.id,'tomtom');calls++;
+  if(stop.address==='end')throw Error('secret provider detail');
+  return {lat:start[0]+.01,lng:start[1],label:'private',resultType:'Point Address',confidence:.9};
+ };
+ const calculator=async(input,{providers:[p]})=>{
+  if(p.id==='tomtom')assert.equal(input.origin.lat,start[0]);
+  return makeResult(p.label,{guidanceEligible:false});
+ };
+ for(const [policy,previewAddressAudit] of [[productionPolicy,true],[previewPolicy,false],[previewPolicy,true]]){
+  const r=await calculateConsensusTruckRoute({origin:{address:'start'},destination:{address:'end'},previewDiagnostics:true,previewAddressAudit},{providers,policy,calculator,geocoder});
+  const a=r.previewDiagnostics?.addresses;
+  if(policy===previewPolicy&&previewAddressAudit){
+   assert.ok(a.origin.meters>1000);assert.equal(a.destination.status,'unavailable');
+   assert.doesNotMatch(JSON.stringify(a),/secret|private|start|label/);
+  }else assert.equal(a,undefined);
+  assert.equal(r.route.guidanceEligible,false);
+ }
+ assert.equal(calls,2);
+});

@@ -82,3 +82,9 @@ test('show complete approach samples only on locked comparisons without exposing
  approachGaps.destination.maxMeters=NaN;
  assert.equal(show().bodyExtra,'');
 });
+
+test('local disagreement is not labeled as a name-only match',()=>{
+ const result=crossCheckPresentation({status:'review',flags:['approach','roadNames'],approachGaps:{origin:{samples:42,maxMeters:1032},destination:{samples:42,maxMeters:6}},pairEvidence:[{status:'review',flags:['approach','roadNames']},{status:'ineligible'}]});
+ assert.match(result.bodyExtra,/Confirm the origin truck entrance/);
+ assert.doesNotMatch(result.bodyExtra,/only the road-name/);
+});

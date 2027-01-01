@@ -15,7 +15,7 @@ export function lockedPairSummary(pairs){
  for(const p of pairs){
   const flags=Array.isArray(p.flags)?p.flags:[];
   if(p.status==='ineligible'||p.primaryCodes?.length||p.secondaryCodes?.length||flags.includes('primaryBlocked')||flags.includes('secondaryBlocked'))counts.excluded++;
-  else if(flags.includes('geometry')||flags.includes('accessPoints'))counts.path++;
+  else if(flags.includes('geometry')||flags.includes('accessPoints')||flags.includes('approach'))counts.path++;
   else if(flags.includes('distance')||flags.includes('time'))counts.travel++;
   else if(p.status==='review'&&flags.length===1&&flags[0]==='roadNames')counts.names++;
   else counts.other++;
@@ -51,6 +51,10 @@ export function crossCheckPresentation(crossCheck={}){
   const gap=gaps?.[key];
   if(!Number.isInteger(gap?.maxMeters)||gap.maxMeters<0||gap.samples!==42)continue;
   differences.push('Largest sampled gap within 2 km of '+phrase+' '+gap.maxMeters.toLocaleString()+' m');
+ }
+ if(crossCheck.flags?.includes('approach')){
+  const stops=['origin','destination'].filter(k=>gaps?.[k]?.samples===42&&gaps[k].maxMeters>500);
+  if(stops.length)differences.push('Confirm the '+stops.join(' and ')+' truck entrance and approach with dispatch');
  }
  const pairs=crossCheck?.pairEvidence;
  const counts=lockedPairSummary(pairs);

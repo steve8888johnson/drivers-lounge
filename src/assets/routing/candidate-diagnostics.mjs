@@ -130,3 +130,33 @@ export function accessReview(first,second){
  if(!uTurns.size&&!restrictions.size)return undefined;
  return{uTurns:[...uTurns],restrictions:[...restrictions]};
 }
+
+// Compare equal-distance samples outside the two terminal zones. This
+// diagnostic does not vote for a route or replace any full-route test.
+function middleSamples(path) {
+ if(!Array.isArray(path)||path.length<2)return [];
+ const chain=[0];
+ for(let i=1;i<path.length;i++){
+  if(!point(path[i-1])||!point(path[i])||Math.abs(path[i-1][1]-path[i][1])>180)return [];
+  chain.push(chain[i-1]+distanceMeters(path[i-1],path[i]));
+ }
+ const span=chain.at(-1)-4000;
+ if(!(span>0))return [];
+ const count=Math.min(128,Math.ceil(span/200)),samples=[];
+ let j=1;
+ for(let i=0;i<count;i++){
+  const at=2000+span*(i+.5)/count;
+  while(j<chain.length&&chain[j]<at)j++;
+  if(j===chain.length)return [];
+  const t=(at-chain[j-1])/(chain[j]-chain[j-1]);
+  samples.push([0,1].map(k=>path[j-1][k]+t*(path[j][k]-path[j-1][k])));
+ }
+ return samples;
+}
+export function middleGap(left,right){
+ const a=middleSamples(left),b=middleSamples(right);
+ if(!a.length||!b.length)return null;
+ const gaps=[...a.map(p=>projectedGap(p,right)),...b.map(p=>projectedGap(p,left))].sort((x,y)=>x-y);
+ return{samples:gaps.length,maxMeters:Math.round(gaps.at(-1)),p95Meters:Math.round(gaps[Math.ceil(.95*gaps.length)-1]),
+  within150Pct:Math.round(1000*gaps.filter(x=>x<=150).length/gaps.length)/10};
+}

@@ -1,3 +1,4 @@
+import{approachGaps}from'./candidate-diagnostics.mjs';
 import{distanceMeters,nearestGeometryDistance}from'./core.mjs';
 
 const finite=(value,fallback=0)=>{const number=Number(value);return Number.isFinite(number)?number:fallback};
@@ -222,11 +223,20 @@ export function compareCommercialRoutes(primary,secondary,{primaryProvider=prima
  if(durationDelta>.22)flags.push('time');
  if(meanSeparation>1500||p95Separation>5000||maxSeparation>30000)flags.push('geometry');
  if(roads.score<.35)flags.push('roadNames');
+ // A near-identical stop pin can hide different ramps or terminal roads.
+ // Require complete two-sided sampling before applying the 500 m hold.
+ const approaches=approachGaps(primary?.geometry,secondary?.geometry);
+ const separated=Object.values(approaches).some(g=>g?.samples===42&&g.maxMeters>500);
+ if(separated)flags.push('approach');
  let status='aligned';
  if(!primary?.guidanceEligible||!secondary?.guidanceEligible||primaryCritical||secondaryCritical){status='blocked';reasons.push('At least one professional provider returned a critical restriction or non-guidance route.');}
  if(endpoints.startMeters>500||endpoints.endMeters>500){status='blocked';reasons.push('Provider routes do not share sufficiently close start and destination access points.');}
  if(distanceDelta>.35||meanSeparation>5000||p95Separation>12000||maxSeparation>30000){status='blocked';reasons.push('Provider routes materially diverge in distance or road geometry.');}
  else if(status!=='blocked'&&(distanceDelta>.12||durationDelta>.22||meanSeparation>1500||p95Separation>5000||roads.score<.35)){status='review';reasons.push('Provider routes differ enough to require parked comparison before guidance.');}
+ if(separated){
+  if(status==='aligned')status='review';
+  reasons.push('The providers differ by more than 500 m near a stop. Confirm the truck entrance and approach while parked.');
+ }
  if(!reasons.length)reasons.push('The two professional route candidates are within the current alignment thresholds.');
  const confidence=status==='aligned'?'high':status==='review'?'limited':'blocked';
  return{
@@ -241,6 +251,7 @@ export function compareCommercialRoutes(primary,secondary,{primaryProvider=prima
    maxSeparationMeters:maxSeparation,
    roadNameOverlapPct:Math.round(roads.score*1000)/10,
    endpointDeltaMeters:endpoints,
+   approaches,
    sampleCount:forward.samples+reverse.samples
   },
   roads,reasons,flags,

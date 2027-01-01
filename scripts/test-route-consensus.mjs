@@ -112,3 +112,15 @@ test('a shared trunk cannot equate distinct state roads, missing inventories or 
  const reversed=[trace[0],...trace.slice(1,-1).reverse(),trace.at(-1)];
  assert.notEqual(compareCommercialRoutes(spanRoute('CA-99',['CA-99'],6),spanRoute('State Route 99',['CA-99 N'],14,reversed)).status,'aligned');
 });
+
+test('different approaches on the same named road trigger review even when the endpoints match',()=>{
+ const a=Array.from({length:201},(_,i)=>[40+i*.001,-75]);
+ const b=a.map(([lat,lon],i)=>[lat,lon+(i===8?.008:0)]);
+ for(const reverse of [true,false]){
+  const result=compareCommercialRoutes(route('A',reverse?[...a].reverse():a),route('B',reverse?[...b].reverse():b));
+  assert.equal(result.status,'review');
+  assert.equal(result.guidanceEligible,false);
+  assert.deepEqual(result.flags,['approach']);
+  assert.ok(result.metrics.approaches[reverse?'destination':'origin'].maxMeters>500);
+ }
+});
