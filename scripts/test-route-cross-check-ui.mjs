@@ -145,3 +145,36 @@ test('a non-truck section keeps named restrictions and identifies the correct ga
  assert.equal(modeGapSummary({...truckCoverage,zones:['private input']}),'');
  assert.match(modeGapSummary({...truckCoverage,zones:['origin','destination']}),/near pickup and near delivery/);
 });
+
+test('terminal roads at ORD and Logan prompt a receiving check only on the affected end',async()=>{
+ const {accessReview}=await import('../src/assets/routing/candidate-diagnostics.mjs');
+ const {dispatchRequest}=await import('../src/assets/routing/route-cross-check-ui.mjs');
+ const empty={route:{geometry:[],steps:[]}};
+ for(const [point,names] of [[[41.9755,-87.8859],['Departures','Terminal 5']],[[42.3651,-71.0219],['Terminal A Departures','Terminal A']]]){
+  const near=[point[0]+.001,point[1]],away=[40.6,-92];
+  const candidate=(geometry,road,geometryIndex,signOnly=false)=>({route:{geometry,steps:[{road,geometryIndex,signOnly}]}});
+  for(const name of names){
+   const trip=candidate([away,near,point],name,1);
+   const hint=accessReview(trip,trip);
+   assert.deepEqual(hint.passengerTerminals,['destination']);
+   const check={status:'blocked',accessReview:hint};
+   const card=crossCheckPresentation(check);
+   assert.equal(card.badge,'Guidance locked');
+   assert.match(card.bodyExtra,/passenger terminal roads appeared near delivery/);
+   const message=dispatchRequest(check);
+   assert.match(message,/receiving building, truck gate and handler/);
+   assert.match(message,/destination truck gate/);
+   assert.doesNotMatch(message,/origin truck gate|\d+\.\d+/);
+   assert.deepEqual(accessReview(empty,candidate([near,point,away],name,1)).passengerTerminals,['origin']);
+   assert.equal(accessReview(empty,candidate([point,near],name,1,true)),undefined);
+   assert.equal(accessReview(empty,candidate([away,point,away],name,1)),undefined);
+   assert.equal(accessReview(empty,candidate([away,point,away,near],name,1)),undefined);
+   assert.equal(accessReview(empty,candidate([away,away],name,1)),undefined);
+  }
+  for(const road of ['Cargo Terminal A','Terminal Access Rd','Exit for Departures','Terminal B Cargo','Terminal 5 Freight'])assert.equal(accessReview(empty,candidate([near,point],road,0)),undefined);
+ }
+ const stale={status:'aligned',accessReview:{passengerTerminals:['destination']}};
+ assert.equal(dispatchRequest(stale),'');
+ assert.doesNotMatch(crossCheckPresentation(stale).bodyExtra||'',/terminal/);
+ assert.doesNotMatch(dispatchRequest({status:'blocked',accessReview:{passengerTerminals:['untrusted']}}),/untrusted|terminal/);
+});

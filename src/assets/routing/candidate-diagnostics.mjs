@@ -112,12 +112,51 @@ export function approachGaps(left,right){
  return{origin:compare(false),destination:compare(true)};
 }
 
+// A passenger terminal road at the requested stop is a reason to ask
+// about receiving, not a statement of truck legality. Only inspect the
+// displayed pair. Don't classify cargo terminals, signs or through trips.
+// https://www.flychicago.com/ohare/tofrom/dropoff/pages/default.aspx
+// https://www.massport.com/sites/default/files/2025-01/2025-01-07-SC-Tenant-Handling-Map.pdf
+const passengerAreas=[
+ {south:41.967,north:41.990,west:-87.919,east:-87.878,
+  name:/^(?:departures|arrivals|terminal [1235](?: departures| arrivals)?)$/i},
+ {south:42.356,north:42.374,west:-71.032,east:-71.008,
+  name:/^(?:departures aircraft|arrivals aircraft|terminal [abce](?: departures| arrivals)?)$/i}
+];
+function passengerEnds({geometry,steps}){
+ if(!Array.isArray(geometry)||geometry.length<2||!Array.isArray(steps))return [];
+ const ends=[];
+ for(const [side,idx] of [['origin',0],['destination',geometry.length-1]]){
+  for(const area of passengerAreas){
+   const inside=p=>Array.isArray(p)&&p.slice(0,2).every(Number.isFinite)&&p[0]>=area.south&&p[0]<=area.north&&p[1]>=area.west&&p[1]<=area.east;
+   if(!inside(geometry[idx]))continue;
+   // Follow the path from this end. A nearby overpass earlier in the
+   // journey must not be counted as an approach to the facility.
+   const increment=idx===0?1:-1;
+   let limit=idx,length=0;
+   for(let j=idx+increment;j>=0&&j<geometry.length;j+=increment){
+    if(!point(geometry[j]))break;
+    length+=distanceMeters(geometry[j-increment],geometry[j]);
+    if(!Number.isFinite(length)||length>2000)break;
+    limit=j;
+   }
+   if(steps.some(s=>s&&!s.signOnly&&Number.isInteger(s.geometryIndex)&&
+    s.geometryIndex>=Math.min(idx,limit)&&s.geometryIndex<=Math.max(idx,limit)&&
+    inside(geometry[s.geometryIndex])&&area.name.test(String(s.road||'').trim()))){
+    ends.push(side);break;
+   }
+  }
+ }
+ return ends;
+}
+
 // A parked-review hint about the displayed pair only. Use straight-line
 // distances to both endpoints. Never infer an entrance, change the route
 // or expose a discarded route's coordinates to the client.
 export function accessReview(first,second){
- const uTurns=new Set(),restrictions=new Set();
+ const uTurns=new Set(),restrictions=new Set(),passengerTerminals=new Set();
  for(const result of [first,second]){
+  for(const side of passengerEnds(result.route))passengerTerminals.add(side);
   const {issues}=summarize({rank:1,result},true);
   for(const issue of issues){
    const {code,fromStart,fromEnd}=issue;
@@ -128,8 +167,9 @@ export function accessReview(first,second){
    if(fromEnd<=500&&fromStart>500)group.add('destination');
   }
  }
- if(!uTurns.size&&!restrictions.size)return undefined;
- return{uTurns:[...uTurns],restrictions:[...restrictions]};
+ if(!uTurns.size&&!restrictions.size&&!passengerTerminals.size)return undefined;
+ return{uTurns:[...uTurns],restrictions:[...restrictions],
+  ...(passengerTerminals.size?{passengerTerminals:[...passengerTerminals]}:{})};
 }
 
 // Compare equal-distance samples outside the two terminal zones. This

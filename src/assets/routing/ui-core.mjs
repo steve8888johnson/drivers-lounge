@@ -93,7 +93,10 @@ export function reviewPresentation(route){
  const restriction=stopHint(access?.restrictions),turn=stopHint(access?.uTurns);
  const gap=modeGapSummary(route?.crossCheck?.secondary?.truckCoverage)||modeGapSummary(route?.truckCoverage);
  const missingMode=codes.has('truckModeUnconfirmed')||codes.has('nonTruckSection');
- if(codes.has('florida95TruckRestriction')){
+ if(codes.has('florida4TruckRestriction')){
+  const roads=codes.has('florida95TruckRestriction')?'Orlando I-4 Express and South Florida 95 Express':'Orlando I-4 Express';
+  message='Guidance locked. Check a truck route outside '+roads+' lanes.';
+ }else if(codes.has('florida95TruckRestriction')){
   message='Guidance locked. A candidate uses South Florida 95 Express lanes. Confirm a route that permits this truck.';
  }else if(codes.has('pulaskiTruckRestriction')){
   message='Guidance locked. A candidate uses the Pulaski Skyway. Confirm a permitted truck crossing and review any NYC trailer restrictions.';

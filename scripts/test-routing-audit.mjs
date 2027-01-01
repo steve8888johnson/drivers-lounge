@@ -189,3 +189,27 @@ test('Florida express lanes and the Pulaski Skyway are independent truck checks 
  assert.equal(check('I-95 Express Toll',0,{axleCount:2,trailerCount:0}).guidanceEligible,true);
  assert.equal(check('I-95 Express Toll',0,{axleCount:2,trailerCount:1}).guidanceEligible,false);
 });
+
+test('Orlando I-4 Express excludes trailers and three or more axles at the actual lane only',async()=>{
+ const {reviewPresentation}=await import('../src/assets/routing/ui-core.mjs');
+ const {dispatchRequest}=await import('../src/assets/routing/route-cross-check-ui.mjs');
+ const run=(road,vehicle=profile,signOnly=false,geometryIndex=0)=>applyCommercialRouteAudit(
+  baseRoute([[28.4837,-81.4432],[27.96,-82.44]],[{road,signOnly,geometryIndex,lengthMeters:10000}]),vehicle);
+ for(const road of ['I-4 Express E','I4 Express West','Interstate Highway 4 Express Toll','I-4 Express Lanes WB']){
+  const r=run(road);
+  assert.equal(r.guidanceEligible,false);
+  assert.deepEqual(r.criticalNotices.map(x=>[x.code,x.geometryIndex]),[['florida4TruckRestriction',0]]);
+  assert.equal(r.independentAudit.sources[0].id,'florida4');
+  assert.equal(run(road,profile,true).guidanceEligible,true);
+  assert.equal(run(road,profile,false,1).guidanceEligible,true);
+  assert.equal(run(road,{axleCount:2,trailerCount:0}).guidanceEligible,true);
+  assert.equal(run(road,{axleCount:3,trailerCount:0}).guidanceEligible,false);
+  assert.equal(run(road,{axleCount:2,trailerCount:1}).guidanceEligible,false);
+ }
+ for(const name of ['I-4 E','Interstate Highway 4','I-4 Expressway','To I-4 Express','Express E','FL 4 Express','I-4 Exit 75','SR 4 Express'])assert.equal(run(name).guidanceEligible,true);
+ const crossCheck={status:'blocked',secondary:{criticalNoticeCodes:['florida4TruckRestriction','florida95TruckRestriction']}};
+ const view=reviewPresentation({crossCheck});
+ assert.equal(view.showSteps,false);
+ assert.match(view.message,/I-4 Express.*95 Express/);
+ assert.match(dispatchRequest(crossCheck),/I-4 Express[\s\S]+95 Express/);
+});

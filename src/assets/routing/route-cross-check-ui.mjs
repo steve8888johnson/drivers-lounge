@@ -46,6 +46,15 @@ function addressSummary(crossCheck){
  return parts.length?'Address check — '+parts.join(', ')+'. Confirm actual truck gates separately.':'';
 }
 
+function passengerReview(check){
+ const sides=check?.accessReview?.passengerTerminals;
+ if(!Array.isArray(sides))return '';
+ const ends=['origin','destination'].filter(k=>sides.includes(k));
+ if(!ends.length)return '';
+ const place=ends.length===2?'both stops':ends[0]==='origin'?'pickup':'delivery';
+ return 'Airport passenger terminal roads appeared near '+place+'. Confirm the receiving building, truck gate and handler with dispatch';
+}
+
 export function crossCheckPresentation(crossCheck={}){
  const status=String(crossCheck?.status||'unknown');
  const providers=providerNames(crossCheck),metrics=crossCheck?.metrics||{};
@@ -57,6 +66,8 @@ export function crossCheckPresentation(crossCheck={}){
   return{tone:'good',eyebrow:'INDEPENDENT ROUTE CHECK',title:'Professional providers aligned',body:`${providers.join(' and ')||'Two configured providers'} produced route candidates within the current safety thresholds${details.length?`: ${details.join(' · ')}`:'.'}`,badge:'Cross-checked',...(crossCheck.addressAudit?{bodyExtra:' '+addressSummary(crossCheck)}:{})};
  }
  const differences=[];
+ const terminal=passengerReview(crossCheck);
+ if(terminal)differences.push(terminal);
  const auditText=addressSummary(crossCheck);
  if(auditText)differences.push(auditText.slice(0,-1));
  for(const side of ['origin','destination']){
@@ -122,6 +133,7 @@ export function dispatchRequest(check={},payload={}){
  const affected=sides.filter(s=>{
   const gap=check.approachGaps?.[s];
   return (gapNote&&coverage.zones.includes(s))||check.addressHolds?.[s]||common?.[s]>500||(gap?.samples===42&&gap.maxMeters>500)||
+   (Array.isArray(check.accessReview?.passengerTerminals)&&check.accessReview.passengerTerminals.includes(s))||
    check.accessReview?.uTurns?.includes(s)||check.accessReview?.restrictions?.includes(s)||
    roles('nycTrailerAccessUnverified').includes(s)||roles('whiteHouseAccessUnverified').includes(s);
  });
@@ -134,6 +146,9 @@ export function dispatchRequest(check={},payload={}){
  if(Number.isFinite(profile.grossWeightLb)&&profile.grossWeightLb>0)specs.push(profile.grossWeightLb.toLocaleString('en-US')+' lb gross');
  if(specs.length)lines.push('Truck profile — '+specs.join(', ')+'.');
  if(gapNote)lines.push(gapNote);
+ const terminal=passengerReview(check);
+ if(terminal)lines.push(terminal+'.');
+ if(codes.has('florida4TruckRestriction'))lines.push('Confirm a permitted truck corridor outside Orlando I-4 Express.');
  if(codes.has('florida95TruckRestriction'))lines.push('Confirm an eligible truck corridor outside the South Florida 95 Express lanes.');
  if(codes.has('pulaskiTruckRestriction'))lines.push('Confirm a truck crossing that avoids the Pulaski Skyway.');
  if(codes.has('carpoolEligibilityUnverified'))lines.push('Verify a route without carpool-only lanes.');

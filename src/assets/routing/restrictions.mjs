@@ -1,10 +1,11 @@
 import {boroughAt} from './nyc-stop.mjs';
-const AUDIT_VERSION='2027-01-01.4';
+const AUDIT_VERSION='2027-01-01.5';
 const NYC_BOUNDS={south:40.47,west:-74.30,north:40.95,east:-73.65};
 const BOSTON_BOUNDS={south:42.24,west:-71.24,north:42.45,east:-70.95};
 const BALTIMORE_BOUNDS={south:39.14,west:-76.82,north:39.42,east:-76.42};
 
 const SOURCES=Object.freeze({
+  florida4:{agency:'Florida Department of Transportation',title:'Vehicles allowed on I-4 Express',url:'https://i4express.com/do-you-know-what-vehicles-are-allowed-in-i-4-express/',verified:'2027-01-01'},
   florida95:{agency:'Florida 95 Express',title:'Truck restrictions on 95 Express',url:'https://95express.com/faqs/',verified:'2027-01-01'},
   pulaski:{agency:'New Jersey Department of Transportation',title:'US 1 and 9 restricted access',url:'https://www.nj.gov/transportation/refdata/traffic_orders/access/rt1_9.shtm',verified:'2027-01-01'},
   nycBoundaries:{agency:'NYC Department of City Planning',title:'Borough boundaries including water',url:'https://data.cityofnewyork.us/City-Government/Borough-Boundaries/wh2p-dxnf',verified:'2027-01-01'},
@@ -84,6 +85,7 @@ function identifiedCityStop(stop){
 }
 // Disambiguate the named streets geographically. The rectangle itself
 // never establishes a closure, a public entrance or an authorized route.
+const ORLANDO_I4_AREA={south:28.40,north:28.76,west:-81.51,east:-81.28};
 const MIAMI_95_AREA={south:25.75,north:26.42,west:-80.29,east:-80.04};
 const PULASKI_AREA={south:40.68,north:40.76,west:-74.21,east:-74.04};
 const WHITE_HOUSE_AREA={south:38.893,north:38.902,west:-77.043,east:-77.031};
@@ -108,6 +110,9 @@ export function auditCommercialRoute(route,profile={},stops={}){
     // truck route or the adjacent I-95 general lanes are different evidence.
     if(!step.signOnly&&pointInBounds(at,PULASKI_AREA)&&/^(?:general |casimir )?pulaski (?:skyway|skwy|skywy)(?: (?:n|s|north|south|nb|sb))?$/.test(road))
       matches.push(criticalNotice('pulaskiTruckRestriction','Truck access is restricted on the Pulaski Skyway. Verify a different truck route with NJDOT.','pulaski',roadRaw));
+    if(!step.signOnly&&pointInBounds(at,ORLANDO_I4_AREA)&&(positive(profile.axleCount)>=3||positive(profile.trailerCount)>0)&&
+     /^(?:i|interstate(?: highway)?) ?4 (?:[ew] )?express(?: toll)?(?: lanes?)?(?: (?:e|w|east|west|eb|wb|eastbound|westbound))?$/.test(road))
+      matches.push(criticalNotice('florida4TruckRestriction','I-4 Express in Orlando excludes vehicles with three or more axles and vehicles towing trailers. Verify the permitted truck corridor.','florida4',roadRaw));
     if(!step.signOnly&&pointInBounds(at,MIAMI_95_AREA)&&(positive(profile.axleCount)>=3||positive(profile.trailerCount)>0)&&
      /^(?:(?:i|interstate(?: highway)?) ?)?95 (?:[ns] )?express(?: toll)?(?: lanes?)?(?: (?:n|s|north|south|nb|sb))?$/.test(road))
       matches.push(criticalNotice('florida95TruckRestriction','South Florida 95 Express lanes restrict trucks with three or more axles and trailers. Confirm an eligible route.','florida95',roadRaw));
