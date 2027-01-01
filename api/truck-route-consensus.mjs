@@ -51,15 +51,28 @@ export async function calculateConsensusTruckRoute(input,{calculator=calculateTr
  }
  const comparisonOptions={primaryProvider:primaryProvider.label,secondaryProvider:secondaryProvider.label};
  let selected=primary,result=applyRouteConsensus(primary,secondary,comparisonOptions);
+ // Keep a bounded decision trace without returning unused route geometry,
+ // arbitrary provider messages, credentials or raw request data.
+ const codes=candidate=>(candidate.route?.criticalNotices||[]).map(n=>n.code).filter(Boolean).slice(0,12);
+ const evidence=(first,second,left,right,comparison)=>({
+  ranks:[first,second],status:comparison?.status||'ineligible',
+  primaryCodes:codes(left),secondaryCodes:codes(right),
+  flags:comparison?.flags||[],metrics:comparison?.metrics
+ });
+ const pairEvidence=[evidence(1,1,primary,secondary,result.crossCheck)];
  if(result.crossCheck.status!=='aligned'&&primaryProvider.id==='here'&&secondaryProvider.id==='tomtom'){
   // Preserve the existing preference for pairs using TomTom's first result.
   const candidates=(first,others)=>[{rank:1,result:first},...others.slice(0,2).map(({rank,result})=>({rank,result:applyRouteIntegrityAudit(result)}))];
   const here=candidates(primary,alternatives),tomtom=candidates(secondary,secondaryAlternatives);
   pairs:for(const right of tomtom){
-   if(!right.result.route?.guidanceEligible)continue;
    for(const left of here){
-    if((left.rank===1&&right.rank===1)||!left.result.route?.guidanceEligible)continue;
+    if(left.rank===1&&right.rank===1)continue;
+    if(!left.result.route?.guidanceEligible||!right.result.route?.guidanceEligible){
+     pairEvidence.push(evidence(left.rank,right.rank,left.result,right.result));
+     continue;
+    }
     const compared=applyRouteConsensus(left.result,right.result,comparisonOptions);
+    pairEvidence.push(evidence(left.rank,right.rank,left.result,right.result,compared.crossCheck));
     if(compared.crossCheck.status!=='aligned')continue;
     selected=left.result;
     secondary=right.result;
@@ -71,6 +84,7 @@ export async function calculateConsensusTruckRoute(input,{calculator=calculateTr
    }
   }
  }
+ result.crossCheck.pairEvidence=pairEvidence;
  result.crossCheck.configuredProviders=providers.map(providerSummary);
  result.crossCheck.primaryIntegrity=selected.integrityAudit;
  result.crossCheck.secondaryIntegrity=secondary.integrityAudit;

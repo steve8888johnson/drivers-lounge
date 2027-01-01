@@ -135,8 +135,10 @@ export function normalizeHereRoute(payload,profileInput={},routeIndex=0){
   for(const action of actions){
    const offset=Math.min(Math.max(0,integer(action.offset)),Math.max(0,sectionPoints.length-1));
    const coordinate=geometry[sectionStart+offset]||geometry.at(-1);
+   const numbers=(roadLabel(action.nextRoad)?action.nextRoad:action.currentRoad)?.number;
    steps.push({
     action:String(action.action||'continue'),instruction:String(action.instruction||'Continue'),direction:String(action.direction||''),
+    roadNumbers:(Array.isArray(numbers)?numbers:[]).map(item=>item?.value).filter(value=>typeof value==='string').slice(0,6),
     road:roadLabel(action.nextRoad)||roadLabel(action.currentRoad),lengthMeters:positive(action.length),durationSeconds:positive(action.duration),
     coordinate,geometryIndex:sectionStart+offset
    });

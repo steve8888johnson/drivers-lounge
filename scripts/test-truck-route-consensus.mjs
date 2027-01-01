@@ -138,3 +138,20 @@ test('both alternatives require independent safety checks and neither original w
   assert.equal(result.route.criticalNotices.some(n=>n.code==='violatedAvoidUTurns'),!usable);
  }
 });
+
+test('pair diagnostics preserve both provider blockers without scoring ineligible alternatives',async()=>{
+ const restricted={code:'nonTruckSection',severity:'critical',blocking:true};
+ const calculator=async(_,{providers:[provider]})=>provider.id==='here'
+  ?{...blockedPrimary(),alternatives:[alternative(2)]}
+  :makeResult(provider.label,{guidanceEligible:false,notices:[restricted],criticalNotices:[restricted]});
+ const {route,crossCheck}=await calculateConsensusTruckRoute({},{calculator,providers,policy:previewPolicy});
+ assert.equal(route.guidanceEligible,false);
+ assert.deepEqual(crossCheck.secondary.criticalNoticeCodes,['nonTruckSection']);
+ const [first,next]=crossCheck.pairEvidence;
+ assert.deepEqual(first.primaryCodes,['violatedAvoidUTurns']);
+ assert.deepEqual(next.secondaryCodes,['nonTruckSection']);
+ assert.equal(next.status,'ineligible');
+ assert.equal(next.metrics,undefined);
+ assert.deepEqual(next.ranks,[2,1]);
+ assert.doesNotMatch(JSON.stringify(crossCheck.pairEvidence),/secret|geometryIndex/);
+});

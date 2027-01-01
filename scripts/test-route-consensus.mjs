@@ -52,3 +52,30 @@ test('applying consensus preserves notices and fails closed',()=>{
  assert.ok(result.route.criticalNotices.length>=1);
  assert.equal(result.crossCheck.secondary.provider,'TomTom');
 });
+
+const checkLabels=(a,b)=>compareCommercialRoutes(route('A',line,{steps:[{road:a}]}),route('B',line,{steps:[{road:b}]}));
+test('explicit numbered highway variants match while distinct routes and missing names do not',()=>{
+ for(const [a,b] of [['US Highway 22','US-22'],['Interstate Highway 5 N','I-5'],['State Highway 9B','SR-9B']])
+  assert.equal(checkLabels(a,b).status,'aligned');
+ for(const [a,b] of [['North Main St','Main St'],['US-22','US-22 Business'],['I-35E','I-35W'],['I-5','I-5 truck byp'],['',''],['US-22','SR-22']])
+  assert.equal(checkLabels(a,b).status,'review');
+});
+
+test('highway compass variants require a shared ordered leg and close overall geometry',()=>{
+ const steps=(a,b)=>[{road:a,geometryIndex:0},{road:b,geometryIndex:2},{geometryIndex:3}];
+ const left=route('A',line,{steps:steps('Outer Beltway','Outer Beltway')});
+ const right=route('B',line,{steps:steps('Outer Beltway W','Outer Beltway N')});
+ assert.equal(compareCommercialRoutes(left,right).roads.aliases[0].method,'compass-labels');
+ assert.equal(compareCommercialRoutes(left,{...right,steps:steps('Outer Beltway N','Outer Beltway N')}).status,'review');
+ assert.equal(compareCommercialRoutes(left,{...right,geometry:[line[0],[40,-100],...line.slice(2)]}).roads.aliases.length,0);
+ assert.equal(compareCommercialRoutes(left,{...right,steps:right.steps.map(s=>({...s,geometryIndex:0}))}).status,'review');
+});
+
+test('number aliases require corroboration on two long co-located legs in travel order',()=>{
+ const steps=(road,numbers=[],a=line[0],b=line[1])=>[{road,roadNumbers:numbers,coordinate:a},{coordinate:b}];
+ const left=route('A',line,{steps:steps('I-75')});
+ const compare=steps=>compareCommercialRoutes(left,route('B',line,{steps}));
+ assert.equal(compare(steps('Fisher Fwy',['I-75'])).roads.aliases[0].method,'number-and-leg');
+ for(const other of [steps('Fisher Fwy Ramp',['I-75']),steps('Fisher Fwy',['I-76']),steps('Fisher Fwy',['I-75'],line[1],line[0]),steps('Fisher Fwy',['I-75'],line[0],line[0])])
+  assert.equal(compare(other).status,'review');
+});
