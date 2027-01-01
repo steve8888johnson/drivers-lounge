@@ -1,5 +1,5 @@
 import{distanceMeters}from'../src/assets/routing/core.mjs';
-import{accessReview,approachGaps,candidateDiagnostics,middleGap}from'../src/assets/routing/candidate-diagnostics.mjs';
+import{accessReview,approachGaps,candidateDiagnostics,compareCandidateZones,persistentGaps}from'../src/assets/routing/candidate-diagnostics.mjs';
 import{alternateLimit,calculateTruckRoute,providerSequenceFromOptions,resolveTruckStop}from'./truck-route.mjs';
 import{applyRouteConsensus}from'../src/assets/routing/route-consensus.mjs';
 import{applyRouteIntegrityAudit}from'../src/assets/routing/route-integrity.mjs';
@@ -27,17 +27,48 @@ async function finalize(result,input,policy,now){
 async function addressCheck(input,primary,provider,resolve){
  const compare=async key=>{
   const value=input[key],first=primary[key];
-  if(!value?.address||'lat' in value||'lng' in value)return {status:'skipped'};
+  if(value&&typeof value==='object'&&('lat' in value||'lng' in value))return {status:'skipped'};
+  const address=String(value?.address||value?.label||(typeof value==='string'?value:'')).trim();
+  if(!address)return {status:'unavailable'};
   try{
-   const other=await resolve({address:value.address},provider);
+   const other=await resolve({address},provider);
    const meters=distanceMeters([first.lat,first.lng],[other.lat,other.lng]);
    if(!Number.isFinite(meters))return {status:'unavailable'};
-   return {status:other.confidence<.7?'lowConfidence':'compared',meters:Math.round(meters),
+   const status=!Number.isFinite(other.confidence)||other.confidence<.7?'lowConfidence':
+    !['Point Address','houseNumber'].includes(other.resultType)?'imprecise':'compared';
+   return {status,meters:Math.round(meters),
     primaryType:String(first.resultType||'unknown').slice(0,40),secondaryType:String(other.resultType||'unknown').slice(0,40)};
   }catch{return {status:'unavailable'};}
  };
  const [origin,destination]=await Promise.all(['origin','destination'].map(compare));
  return {origin,destination};
+}
+
+// Both routing engines use the same pin. An independent address audit
+// must still be able to veto a geometrically aligned pair on preview.
+function applyAddressCheck(result,addresses){
+ const holds={};
+ for(const side of ['origin','destination']){
+  const check=addresses[side];
+  if(check.status==='skipped'||(check.status==='compared'&&check.meters<=500))continue;
+  holds[side]=check.status==='compared'?{status:'separated',meters:check.meters}:{status:check.status};
+ }
+ if(!Object.keys(holds).length)return;
+ const cross=result.crossCheck,route=result.route;
+ const title='Confirm the '+Object.keys(holds).join(' and ')+' truck entrance with dispatch. The independent address check failed.';
+ const notice={code:'truckAddressUnverified',title,severity:'critical',blocking:true};
+ if(cross.status==='aligned'){
+  route.notices=route.notices.filter(n=>n.code!=='providerRoutesAligned');
+  cross.notice=notice;
+  cross.reasons=[];
+ }
+ cross.addressHolds=holds;
+ cross.flags=[...cross.flags,'address'];
+ cross.reasons.push(title);
+ cross.status='blocked';cross.confidence='blocked';cross.guidanceEligible=false;
+ route.guidanceEligible=false;
+ route.notices=[...route.notices,notice];
+ route.criticalNotices=[...route.criticalNotices,notice];
 }
 
 export async function calculateConsensusTruckRoute(input,{calculator=calculateTruckRoute,geocoder=resolveTruckStop,providers=providerSequenceFromOptions(),policy=readRoutingPolicy(),now=new Date()}={}){
@@ -82,6 +113,8 @@ export async function calculateConsensusTruckRoute(input,{calculator=calculateTr
  });
  const pairEvidence=[evidence(1,1,primary,secondary,result.crossCheck)];
  const inspect=policy.environment==='preview'&&input?.previewDiagnostics===true;
+ const audit=expanded&&inspect&&input.previewAddressAudit===true;
+ const addresses=audit?await addressCheck(input,primary,secondaryProvider,geocoder):null;
  let diagnostics;
  if(result.crossCheck.status!=='aligned'&&primaryProvider.id==='here'&&secondaryProvider.id==='tomtom'){
   // Preserve the existing preference for pairs using TomTom's first result.
@@ -91,11 +124,6 @@ export async function calculateConsensusTruckRoute(input,{calculator=calculateTr
     .filter(({rank})=>Number.isInteger(rank)&&rank>1&&rank<=limit+1).map(({rank,result})=>({rank,result:applyRouteIntegrityAudit(result)}))];
   };
   const here=candidates(primary,alternatives,'here'),tomtom=candidates(secondary,secondaryAlternatives,'tomtom');
-  if(inspect){
-   diagnostics=candidateDiagnostics(here,tomtom);
-   diagnostics.approaches.push({ranks:[1,1],...result.crossCheck.metrics.approaches,middle:middleGap(primary.route.geometry,secondary.route.geometry)});
-   if(input.previewAddressAudit===true)diagnostics.addresses=await addressCheck(input,primary,secondaryProvider,geocoder);
-  }
   pairs:for(const right of tomtom){
    for(const left of here){
     if(left.rank===1&&right.rank===1)continue;
@@ -104,9 +132,6 @@ export async function calculateConsensusTruckRoute(input,{calculator=calculateTr
      continue;
     }
     const compared=applyRouteConsensus(left.result,right.result,comparisonOptions);
-    if(diagnostics&&compared.crossCheck.flags.every(f=>['roadNames','approach'].includes(f))){
-     diagnostics.approaches.push({ranks:[left.rank,right.rank],...compared.crossCheck.metrics.approaches,middle:middleGap(left.result.route.geometry,right.result.route.geometry)});
-    }
     pairEvidence.push(evidence(left.rank,right.rank,left.result,right.result,compared.crossCheck));
     if(compared.crossCheck.status!=='aligned')continue;
     selected=left.result;
@@ -118,15 +143,24 @@ export async function calculateConsensusTruckRoute(input,{calculator=calculateTr
     break pairs;
    }
   }
+  if(inspect&&result.crossCheck.status!=='aligned'){
+   diagnostics=candidateDiagnostics(here,tomtom);
+   diagnostics.approaches=compareCandidateZones(here,tomtom,pairEvidence);
+   result.crossCheck.persistentGaps=persistentGaps(diagnostics.approaches);
+  }
+ }
+ if(addresses){
+  diagnostics={...diagnostics,addresses};
+  applyAddressCheck(result,addresses);
  }
  if(result.crossCheck.status!=='aligned'){
-  const hint=accessReview(primary,secondary);
+  const hint=accessReview(selected,secondary);
   if(hint)result.crossCheck.accessReview=hint;
   // A small difference between stop coordinates can hide an entirely
   // different approach. Only report the two displayed routes, after all
   // alignment decisions. No discarded candidate coordinates leave here.
   if(result.crossCheck.flags?.some(flag=>['geometry','distance','time','roadNames','accessPoints','approach'].includes(flag))){
-   const first=diagnostics?.approaches?.[0]||approachGaps(primary.route.geometry,secondary.route.geometry);
+   const first=diagnostics?.approaches?.[0]||approachGaps(selected.route.geometry,secondary.route.geometry);
    result.crossCheck.approachGaps={origin:first.origin,destination:first.destination};
   }
  }

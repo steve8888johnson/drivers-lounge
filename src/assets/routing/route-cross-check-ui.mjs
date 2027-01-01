@@ -42,6 +42,21 @@ export function crossCheckPresentation(crossCheck={}){
   return{tone:'good',eyebrow:'INDEPENDENT ROUTE CHECK',title:'Professional providers aligned',body:`${providers.join(' and ')||'Two configured providers'} produced route candidates within the current safety thresholds${details.length?`: ${details.join(' · ')}`:'.'}`,badge:'Cross-checked'};
  }
  const differences=[];
+ for(const side of ['origin','destination']){
+  const hold=crossCheck.addressHolds?.[side];
+  if(!hold)continue;
+  const gap=Number.isInteger(hold.meters)&&hold.meters>500?(' by '+hold.meters.toLocaleString()+' m'):'';
+  differences.push('Independent '+side+' address check '+(gap?'differs'+gap:'inconclusive')+'. Confirm the truck entrance with dispatch');
+ }
+ const common=crossCheck.persistentGaps;
+ if(Number.isInteger(common?.pairs)&&common.pairs>1){
+  const issues=[];
+  for(const side of ['origin','destination']){
+   if(Number.isInteger(common[side])&&common[side]>500)issues.push(side+' approach');
+  }
+  if(Number.isInteger(common.middle)&&common.middle>5000)issues.push('middle corridor');
+  if(issues.length)differences.push('All '+common.pairs+' pairs left after provider exclusions disagree on the '+issues.join(' and '));
+ }
  if(Number.isFinite(metrics.distanceDeltaPct))differences.push('Distance difference '+rounded(metrics.distanceDeltaPct)+'%');
  if(Number.isFinite(metrics.roadNameOverlapPct))differences.push('Named-road overlap '+rounded(metrics.roadNameOverlapPct)+'%');
  if(Number.isFinite(metrics.durationDeltaPct))differences.push('Time difference '+rounded(metrics.durationDeltaPct)+'%');

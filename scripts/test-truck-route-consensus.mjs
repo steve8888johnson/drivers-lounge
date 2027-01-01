@@ -259,3 +259,53 @@ test('separate preview geocoding reports a mismatch without moving either route'
  }
  assert.equal(calls,2);
 });
+
+test('same-pin alignment cannot override a failed address check, including on an alternate',async()=>{
+ const {hasIndependentlyVerifiedGuidance}=await import('../src/assets/routing/ui-core.mjs');
+ for(const alternate of [true,false])for(const issue of ['far','timeout','street','low','clear']){
+  let calls=0;
+  const geocoder=async()=>{
+   calls++;
+   if(issue==='timeout')throw Error('private message');
+   return {lat:start[0]+(issue==='far'?.01:0),lng:start[1],confidence:issue==='low'?.4:.95,resultType:issue==='street'?'Street':'Point Address'};
+  };
+  const calculator=async(_,{providers:[p]})=>alternate&&p.id==='here'?
+   {...blockedPrimary(),alternatives:[alternative(2)]}:makeResult(p.label);
+  const r=await calculateConsensusTruckRoute({origin:{address:'test address'},destination:{lat:end[0],lng:end[1]},
+   previewDiagnostics:true,previewAddressAudit:true},{calculator,geocoder,providers,policy:previewPolicy});
+  const valid=issue==='clear';
+  assert.equal(calls,1);
+  assert.equal(r.crossCheck.status,valid?'aligned':'blocked');
+  assert.equal(r.route.guidanceEligible,valid);
+  assert.equal(hasIndependentlyVerifiedGuidance(r.route),valid);
+  assert.equal(r.route.safetyRecord.decision,valid?'allowed':'blocked');
+  assert.equal(r.route.safetyRecord.blockers.includes('truckAddressUnverified'),!valid);
+  assert.equal(r.route.notices.some(n=>n.code==='providerRoutesAligned'),valid);
+  assert.equal(r.crossCheck.addressHolds?.destination,undefined);
+  assert.equal(r.previewDiagnostics.addresses.destination.status,'skipped');
+  assert.doesNotMatch(JSON.stringify(r),/private message|test address/);
+ }
+});
+
+test('all vetoed combinations are measured for diagnosis and excluded from agreement',async()=>{
+ const calculator=async(_,{providers:[p]})=>p.id==='here'?
+  {...blockedPrimary(),alternatives:[alternative(2)]}:makeResult(p.label,{guidanceEligible:false});
+ const r=await calculateConsensusTruckRoute({previewDiagnostics:true},{calculator,providers,policy:previewPolicy});
+ assert.equal(r.previewDiagnostics.approaches.length,2);
+ for(const z of r.previewDiagnostics.approaches){
+  assert.equal(z.veto,true);
+  assert.equal(z.middle.p95Meters,0);
+  assert.equal(z.origin.samples,42);
+ }
+ assert.deepEqual(r.crossCheck.persistentGaps,{pairs:0});
+ assert.equal(r.route.guidanceEligible,false);
+});
+
+test('persistent gaps require complete evidence from every non-vetoed pair',async()=>{
+ const {persistentGaps}=await import('../src/assets/routing/candidate-diagnostics.mjs');
+ const zone={origin:{samples:42,maxMeters:800},destination:{samples:42,maxMeters:500},middle:{samples:80,p95Meters:5010}};
+ const small={origin:{samples:41,maxMeters:900},middle:null};
+ assert.deepEqual(persistentGaps([zone,small]),{pairs:2});
+ assert.deepEqual(persistentGaps([zone,{...small,veto:true}]),{pairs:1,origin:800,middle:5010});
+ assert.deepEqual(persistentGaps([{...zone,middle:{samples:80,p95Meters:5000}},zone]),{pairs:2,origin:800});
+});

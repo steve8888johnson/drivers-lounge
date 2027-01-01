@@ -88,3 +88,14 @@ test('local disagreement is not labeled as a name-only match',()=>{
  assert.match(result.bodyExtra,/Confirm the origin truck entrance/);
  assert.doesNotMatch(result.bodyExtra,/only the road-name/);
 });
+
+test('parked review flags address holds separately from persistent approach splits',()=>{
+ const x=crossCheckPresentation({status:'blocked',addressHolds:{destination:{status:'separated',meters:2037}},
+  persistentGaps:{pairs:5,destination:890,middle:8600}});
+ assert.match(x.bodyExtra,/destination address check differs/);
+ assert.match(x.bodyExtra,/All 5 pairs.*destination approach and middle corridor/);
+ assert.equal(x.badge,'Guidance locked');
+ const y=crossCheckPresentation({status:'blocked',addressHolds:{origin:{status:'unavailable'}},persistentGaps:{pairs:0}});
+ assert.match(y.bodyExtra,/origin address check inconclusive/);
+ assert.doesNotMatch(y.bodyExtra,/All 0|0 m/);
+});

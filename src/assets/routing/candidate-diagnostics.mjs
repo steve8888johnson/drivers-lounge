@@ -153,10 +153,48 @@ function middleSamples(path) {
  }
  return samples;
 }
-export function middleGap(left,right){
- const a=middleSamples(left),b=middleSamples(right);
+function compareMiddle(left,right,a,b){
  if(!a.length||!b.length)return null;
  const gaps=[...a.map(p=>projectedGap(p,right)),...b.map(p=>projectedGap(p,left))].sort((x,y)=>x-y);
  return{samples:gaps.length,maxMeters:Math.round(gaps.at(-1)),p95Meters:Math.round(gaps[Math.ceil(.95*gaps.length)-1]),
   within150Pct:Math.round(1000*gaps.filter(x=>x<=150).length/gaps.length)/10};
+}
+
+export function middleGap(left,right){
+ return compareMiddle(left,right,middleSamples(left),middleSamples(right));
+}
+
+// Opt-in parked review only. Compare every returned pair, including vetoed
+// candidates, so a restricted route cannot masquerade as a solution.
+// Sample each path once. Publish aggregate distances, never a fallback path.
+export function compareCandidateZones(here,tomtom,pairs){
+ const prepare=({rank,result})=>{
+  const path=result.route.geometry;
+  return {rank,path,samples:middleSamples(path)};
+ };
+ const left=here.map(prepare),right=tomtom.map(prepare),zones=[];
+ for(const b of right)for(const a of left){
+  const pair=pairs.find(p=>p.ranks[0]===a.rank&&p.ranks[1]===b.rank);
+  if(!pair)continue;
+  const veto=pair.status==='ineligible'||pair.primaryCodes.length>0||pair.secondaryCodes.length>0||
+   pair.flags.includes('primaryBlocked')||pair.flags.includes('secondaryBlocked');
+  zones.push({ranks:pair.ranks,veto,...(pair.metrics?.approaches??approachGaps(a.path,b.path)),
+   middle:compareMiddle(a.path,b.path,a.samples,b.samples)});
+ }
+ return zones;
+}
+
+export function persistentGaps(zones){
+ const comparable=zones.filter(z=>!z.veto);
+ if(!comparable.length)return {pairs:0};
+ const out={pairs:comparable.length};
+ for(const side of ['origin','destination']){
+  if(comparable.every(z=>z[side]?.samples===42&&z[side].maxMeters>500))
+   out[side]=Math.min(...comparable.map(z=>z[side].maxMeters));
+ }
+ // Use the full-route review threshold only as a hint. The path and
+ // restriction checks remain authoritative, even for a very small gap.
+ if(comparable.every(z=>z.middle?.samples>=20&&z.middle.p95Meters>5000))
+  out.middle=Math.min(...comparable.map(z=>z.middle.p95Meters));
+ return out;
 }
