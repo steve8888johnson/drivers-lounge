@@ -341,3 +341,20 @@ test('an audited failed comparison includes aggregate gaps without exposing alte
  assert.deepEqual(r.crossCheck.persistentGaps,{pairs:0});
  assert.equal(r.route.safetyRecord.decision,'blocked');
 });
+
+test('ordinary preview reports recurring gaps without an extra geocoder or rejected paths',async()=>{
+ let calls=0;
+ const calculator=async(_,{providers:[p]})=>{
+  calls++;
+  return p.id==='here'?blockedPrimary():makeResult(p.label);
+ };
+ for(const policy of [previewPolicy,productionPolicy]){
+  const r=await calculateConsensusTruckRoute({origin:{address:'A'},destination:{address:'B'}},
+   {providers,policy,calculator,geocoder:async()=>assert.fail('unexpected address request')});
+  assert.equal(r.previewDiagnostics,undefined);
+  assert.equal(r.crossCheck.addressAudit,undefined);
+  assert.deepEqual(r.crossCheck.persistentGaps,policy===previewPolicy?{pairs:0}:undefined);
+  assert.equal(r.route.guidanceEligible,false);
+ }
+ assert.equal(calls,4);
+});

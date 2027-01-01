@@ -145,7 +145,9 @@ export async function calculateConsensusTruckRoute(input,{calculator=calculateTr
     break pairs;
    }
   }
-  if((inspect||audit)&&result.crossCheck.status!=='aligned'){
+  // Report repeated disagreements during ordinary preview review too.
+  // This reuses the returned candidates without another provider request.
+  if(policy.environment==='preview'&&result.crossCheck.status!=='aligned'){
    const zones=compareCandidateZones(here,tomtom,pairEvidence);
    result.crossCheck.persistentGaps=persistentGaps(zones);
    if(inspect){

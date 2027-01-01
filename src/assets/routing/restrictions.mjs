@@ -1,9 +1,13 @@
-const AUDIT_VERSION='2027-01-01.2';
-const NYC_BOUNDS={south:40.48,west:-74.30,north:40.95,east:-73.65};
+import {boroughAt} from './nyc-stop.mjs';
+const AUDIT_VERSION='2027-01-01.3';
+const NYC_BOUNDS={south:40.47,west:-74.30,north:40.95,east:-73.65};
 const BOSTON_BOUNDS={south:42.24,west:-71.24,north:42.45,east:-70.95};
 const BALTIMORE_BOUNDS={south:39.14,west:-76.82,north:39.42,east:-76.42};
 
 const SOURCES=Object.freeze({
+  nycBoundaries:{agency:'NYC Department of City Planning',title:'Borough boundaries including water',url:'https://data.cityofnewyork.us/City-Government/Borough-Boundaries/wh2p-dxnf',verified:'2027-01-01'},
+  whiteHouse:{agency:'National Park Service',title:'White House access and circulation',url:'https://parkplanning.nps.gov/showFile.cfm?projectID=133780&sfid=823750#page=28',verified:'2027-01-01'},
+  whiteHouseAuthority:{agency:'U.S. Government Publishing Office',title:'31 CFR Part 413, White House vehicle access',url:'https://www.govinfo.gov/content/pkg/CFR-2025-title31-vol2/xhtml/CFR-2025-title31-vol2-part413.html',verified:'2027-01-01'},
   nycSize:{agency:'New York City Department of Transportation',title:'Size and Weight Restrictions',url:'https://www.nyc.gov/html/dot/html/motorist/sizewt.shtml',verified:'2027-01-01'},
   nyc:{agency:'New York City Department of Transportation',title:'Parkway Truck Restrictions',url:'https://www.nyc.gov/html/dot/html/motorist/parkway-restrictions.shtml',verified:'2026-10-18'},
   boston:{agency:'Massachusetts Department of Conservation and Recreation',title:'Storrowing public-awareness guidance',url:'https://www.mass.gov/news/dcr-launches-annual-storrowing-public-awareness-campaign-ahead-of-move-in-day-in-greater-boston',verified:'2026-10-18'},
@@ -29,7 +33,7 @@ export function restrictionRoadName(value){
   .replace(/\bi895\b/g,'i 895');
 }
 const contains=(value,needles)=>needles.some(needle=>value.includes(needle));
-const pointInBounds=(point,bounds)=>Array.isArray(point)&&point.length>=2&&finite(point[0],999)>=bounds.south&&finite(point[0],-999)<=bounds.north&&finite(point[1],999)>=bounds.west&&finite(point[1],-999)<=bounds.east;
+const pointInBounds=(point,bounds)=>Array.isArray(point)&&point.length>=2&&finite(point[0],NaN)>=bounds.south&&finite(point[0],NaN)<=bounds.north&&finite(point[1],NaN)>=bounds.west&&finite(point[1],NaN)<=bounds.east;
 const routeEnters=(route,bounds)=>Array.isArray(route?.geometry)&&route.geometry.some(point=>pointInBounds(point,bounds));
 const criticalNotice=(code,title,sourceId,road)=>({code,title,severity:'critical',blocking:true,sourceId,road});
 const warningNotice=(code,title,sourceId='')=>({code,title,severity:'warning',blocking:false,sourceId});
@@ -73,8 +77,20 @@ function uniqueMatches(matches){
 // requirement, but it can never certify access or cancel a restriction.
 function identifiedCityStop(stop){
  if(!pointInBounds([stop?.lat,stop?.lng],NYC_BOUNDS))return false;
- if(stop?.nycCounty===true)return true;
+ if(stop?.nycCounty===true||boroughAt(Number(stop.lat),Number(stop.lng)))return true;
  return /(?:^|,\s*)(?:the bronx|bronx|queens|manhattan|brooklyn|staten island|new york(?: city)?|jamaica|maspeth),?\s+(?:ny|new york)\b/i.test(String(stop?.label||''));
+}
+// Disambiguate the named streets geographically. The rectangle itself
+// never establishes a closure, a public entrance or an authorized route.
+const WHITE_HOUSE_AREA={south:38.893,north:38.902,west:-77.043,east:-77.031};
+const executiveAvenue=road=>/^(?:e|east|w|west) executive (?:ave|avenue)(?: n ?w)?$/.test(fold(road));
+function executiveStop(stop){
+ if(!pointInBounds([stop?.lat,stop?.lng],WHITE_HOUSE_AREA))return false;
+ const address=fold(String(stop.label||'').split(',')[0]);
+ return executiveAvenue(address)||/^1600 pennsylvania (?:ave|avenue)(?: n ?w)?$/.test(address);
+}
+function accessNotice(road){
+ return criticalNotice('whiteHouseAccessUnverified','Public vehicle access is restricted at the White House. Obtain an authorized delivery location and access instructions before recalculating.','whiteHouse',road);
 }
 export function auditCommercialRoute(route,profile={},stops={}){
   const inNYC=routeEnters(route,NYC_BOUNDS),inBoston=routeEnters(route,BOSTON_BOUNDS),inBaltimore=routeEnters(route,BALTIMORE_BOUNDS);
@@ -83,6 +99,8 @@ export function auditCommercialRoute(route,profile={},stops={}){
   for(const step of route?.steps||[]){
     const roadRaw=String(step?.road||'').trim(),road=restrictionRoadName(roadRaw);if(!road)continue;
     const before=matches.length;
+    if(executiveAvenue(road)&&Number.isInteger(step.geometryIndex)&&pointInBounds(route.geometry?.[step.geometryIndex],WHITE_HOUSE_AREA))
+      matches.push(accessNotice(roadRaw));
     if(inNYC&&contains(road,NYC_ABSOLUTE))matches.push(criticalNotice('officialCommercialRoadProhibition',`Independent audit matched a New York City roadway that prohibits commercial vehicles: ${roadRaw}.`,'nyc',roadRaw));
     if(inNYC&&road.includes('grand central parkway'))matches.push(criticalNotice('officialCommercialRoadProhibition',`Grand Central Parkway has a narrow single-unit exception that this route candidate cannot prove. Guidance is blocked pending manual segment verification: ${roadRaw}.`,'nyc',roadRaw));
     if(inBoston&&contains(road,BOSTON_RIVER_ROADS))matches.push(criticalNotice('officialLowClearanceTruckProhibition',`Independent audit matched a Boston river road restricted to cars because of low clearances: ${roadRaw}.`,'boston',roadRaw));
@@ -96,14 +114,21 @@ export function auditCommercialRoute(route,profile={},stops={}){
       for(let index=before;index<matches.length;index++)matches[index].geometryIndex=step.geometryIndex;
     }
   }
-  if(positive(profile.trailerLengthFt)>=53&&(identifiedCityStop(stops.origin)||identifiedCityStop(stops.destination))){
-    matches.push(criticalNotice('nycTrailerAccessUnverified','A New York City stop needs route-specific review for this trailer length. Confirm the designated corridor, local access and any applicable exception or permit with NYC DOT.','nycSize',''));
+  const roles=['origin','destination'];
+  const restrictedStops=roles.filter(side=>executiveStop(stops[side]));
+  if(restrictedStops.length&&!matches.some(n=>n.code==='whiteHouseAccessUnverified'))matches.push(accessNotice(''));
+  for(const match of matches.filter(n=>n.code==='whiteHouseAccessUnverified'))match.stopRoles=restrictedStops;
+  const cityStops=positive(profile.trailerLengthFt)>=53?roles.filter(side=>identifiedCityStop(stops[side])):[];
+  if(cityStops.length){
+    matches.push({stopRoles:cityStops,...criticalNotice('nycTrailerAccessUnverified','A New York City stop needs route-specific review for this trailer length. Confirm the designated corridor, local access and any applicable exception or permit with NYC DOT.','nycSize','')});
   }
   const unique=uniqueMatches(matches),coverage=namedRoadCoverage(route),notices=[...unique];
   if(coverageRegionSources.length&&coverage<0.5)notices.push(criticalNotice('independentAuditCoverageInsufficient',`Only ${Math.round(coverage*100)}% of the route distance had named-road guidance inside a high-risk audit region. The independent road check is incomplete, so guidance is blocked.`,'',''));
   else if(coverageRegionSources.length&&coverage<0.8)notices.push(warningNotice('independentAuditCoverageLimited',`Independent official-road audit coverage is limited to approximately ${Math.round(coverage*100)}% of route distance. Review every unnamed segment while parked.`));
   const critical=notices.filter(item=>item.severity==='critical');
   const sourceIds=[...new Set([...coverageRegionSources,...unique.map(item=>item.sourceId).filter(Boolean)])];
+  if(cityStops.some(side=>boroughAt(Number(stops[side].lat),Number(stops[side].lng))))sourceIds.push('nycBoundaries');
+  if(sourceIds.includes('whiteHouse'))sourceIds.push('whiteHouseAuthority');
   return{
     version:AUDIT_VERSION,
     checkedAt:new Date().toISOString(),

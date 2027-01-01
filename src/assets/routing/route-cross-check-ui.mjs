@@ -94,13 +94,74 @@ export function crossCheckPresentation(crossCheck={}){
  if(counts&&pairs.length>1){
   differences.push('None of '+pairs.length+' route pairs passed');
   const hint=reviewHint(counts,pairs.length);
-  if(hint)differences.push(hint.slice(0,-1));
+  if(hint&&!crossCheck.addressHolds&&!crossCheck.flags?.includes('approach')&&!split)differences.push(hint.slice(0,-1));
  }
  const detail=differences.length?' '+differences.join('. ')+'.':'';
  if(status==='review')return{tone:'bad',eyebrow:'INDEPENDENT ROUTE CHECK',title:'Provider disagreement requires parked review',body:String(crossCheck?.reasons?.[0]||'The professional route candidates differ enough that unattended guidance is blocked.'),bodyExtra:detail,badge:'Guidance locked'};
  if(status==='blocked')return{tone:'bad',eyebrow:'INDEPENDENT ROUTE CHECK',title:'Independent route verification failed',body:String(crossCheck?.reasons?.[0]||crossCheck?.secondaryError||'A provider returned a critical restriction, disagreement or unavailable verification result.'),bodyExtra:detail,badge:'Guidance locked'};
  if(status==='single-provider')return{tone:'warning',eyebrow:'ROUTE VERIFICATION',title:'Single-provider route candidate',body:`${providers[0]||'The configured commercial engine'} produced this route, but an independent professional provider is not yet configured. Official restrictions and parked review still control.`,badge:'Not independently verified'};
  return{tone:'warning',eyebrow:'ROUTE VERIFICATION',title:'Cross-check status unavailable',body:'The app could not confirm an independent provider comparison for this route candidate.',badge:'Review required'};
+}
+
+// Only the displayed trip can supply labels. Never copy rejected alternatives,
+// provider messages, record IDs, or device coordinates as a proposed entrance.
+export function dispatchRequest(check={},payload={}){
+ if(!['blocked','review'].includes(check.status))return '';
+ const route=payload?.route||{},profile=route.profile||{};
+ const first=check.pairEvidence?.[0];
+ const notices=[...(route.criticalNotices||[]),...(route.notices||[])];
+ const codes=new Set([...notices.map(n=>n.code),...(first?.primaryCodes||[]),...(first?.secondaryCodes||[]),
+  ...(check.secondary?.criticalNoticeCodes||[])]);
+ if(codes.has('secondaryProviderUnavailable')||check.secondaryError)return '';
+ const sides=['origin','destination'];
+ const roles=code=>sides.filter(s=>notices.some(n=>n.code===code&&n.stopRoles?.includes(s)));
+ const common=check.persistentGaps;
+ const affected=sides.filter(s=>{
+  const gap=check.approachGaps?.[s];
+  return check.addressHolds?.[s]||common?.[s]>500||(gap?.samples===42&&gap.maxMeters>500)||
+   check.accessReview?.uTurns?.includes(s)||check.accessReview?.restrictions?.includes(s)||
+   roles('nycTrailerAccessUnverified').includes(s)||roles('whiteHouseAccessUnverified').includes(s);
+ });
+ const label=side=>String(payload?.[side]?.label||'').replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g,' ').trim().slice(0,180);
+ const from=label('origin'),to=label('destination');
+ const lines=['Truck guidance locked. Please verify this trip before I recalculate.'];
+ if(from&&to)lines.push('Requested stops — '+from+' → '+to+'.');
+ const specs=[];
+ if(Number.isFinite(profile.trailerLengthFt)&&profile.trailerLengthFt>0)specs.push(profile.trailerLengthFt+' ft trailer');
+ if(Number.isFinite(profile.grossWeightLb)&&profile.grossWeightLb>0)specs.push(profile.grossWeightLb.toLocaleString('en-US')+' lb gross');
+ if(specs.length)lines.push('Truck profile — '+specs.join(', ')+'.');
+ if(codes.has('whiteHouseAccessUnverified'))lines.push('Obtain the authorized delivery location and access instructions from the White House receiving office.');
+ if(codes.has('nycTrailerAccessUnverified'))lines.push('Confirm the designated truck route and applicable permit or exception with NYC DOT for '+(roles('nycTrailerAccessUnverified').join(' and ')||'the NYC stop')+'.');
+ for(const side of affected){
+  const turn=check.accessReview?.uTurns?.includes(side);
+  const address=check.addressHolds?.[side];
+  const reasons=[];
+  if(address)reasons.push('unverified address');
+  if(turn)reasons.push('U-turn flagged');
+  if(check.accessReview?.restrictions?.includes(side))reasons.push('access restriction');
+  lines.push('Send the '+side+' truck gate pin and '+(side==='origin'?'exit':'entry')+' instructions'+(turn?' avoiding U-turns':'')+(reasons.length?' ('+reasons.join(', ')+')':'')+'.');
+ }
+ if(!affected.length)lines.push('Confirm both truck gate pins and the permitted approaches.');
+ if(profile.hazmatCategories?.length)lines.push('Confirm the authorized hazmat corridor and tunnel restrictions for the actual load with the carrier safety team.');
+ else if(common?.middle>5000||check.flags?.includes('corridor')||check.pairEvidence?.some(p=>p.flags?.includes('corridor')))
+  lines.push('Confirm the permitted truck corridor, including the required highway and interchanges. The providers disagree mid-trip.');
+ else if(!affected.length||check.flags?.includes('geometry'))lines.push('Verify the truck corridor and applicable road restrictions.');
+ return lines.join('\n');
+}
+
+function renderRequest(card,request){
+ card.querySelector('.dispatch-check')?.remove();
+ if(!request)return;
+ const panel=document.createElement('details');
+ panel.className='dispatch-check';
+ panel.innerHTML='<summary>Review request for dispatch</summary><p></p><button type="button">Copy request</button><span role="status"></span>';
+ const text=panel.querySelector('p'),status=panel.querySelector('span');
+ text.textContent=request;
+ panel.querySelector('button').addEventListener('click',async()=>{
+  try{await navigator.clipboard.writeText(text.textContent);status.textContent='Copied. Nothing sent.';}
+  catch{status.textContent='Select the text above to copy it.';}
+ });
+ card.querySelector('div').append(panel);
 }
 
 function ensureCard(){
@@ -112,18 +173,19 @@ function ensureCard(){
  return card;
 }
 
-export function renderCrossCheck(crossCheck){
+export function renderCrossCheck(crossCheck,payload){
  const card=ensureCard();if(!card)return null;
  const view=crossCheckPresentation(crossCheck);card.className=`route-cross-check ${view.tone}`;card.hidden=false;
  $('#cross-check-eyebrow').textContent=view.eyebrow;$('#cross-check-title').textContent=view.title;$('#cross-check-body').textContent=view.body+(view.bodyExtra||'');
+ renderRequest(card,dispatchRequest(crossCheck,payload));
  const badge=$('#cross-check-badge');badge.textContent=view.badge;badge.className=`status-chip ${view.tone==='good'?'good':view.tone==='bad'?'bad':'warning'}`;
  return view;
 }
 
 function attach(){
  ensureCard();
- document.addEventListener('routing-route-response',event=>renderCrossCheck(event.detail?.crossCheck||event.detail?.route?.crossCheck||{}));
- const clear=()=>{const card=$('#route-cross-check');if(card)card.hidden=true;};
+ document.addEventListener('routing-route-response',event=>renderCrossCheck(event.detail?.crossCheck||event.detail?.route?.crossCheck||{},event.detail));
+ const clear=()=>{const card=$('#route-cross-check');if(card){card.hidden=true;renderRequest(card,'');}};
  $('#clear-route')?.addEventListener('click',clear);$('#origin')?.addEventListener('input',clear);$('#destination')?.addEventListener('input',clear);
 }
 if(typeof document!=='undefined'){if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',attach,{once:true});else attach();}

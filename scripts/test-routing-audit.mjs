@@ -120,3 +120,45 @@ test('both geocoders recognize NYC county evidence without trusting county names
   assert.equal(Boolean(resolved.nycCounty),state==='NY');
  }
 });
+
+test('unlabeled pins in every borough preserve the local trailer review without a through-trip veto',async()=>{
+ const {boroughAt}=await import('../src/assets/routing/nyc-stop.mjs');
+ const route=baseRoute([[40.8,-73.87],[40.72,-73.91]],[{road:'Local Road',lengthMeters:10000}]);
+ const stops=[[40.8032,-73.8727,'Bronx'],[40.7196,-73.9151,'Queens'],[40.6657,-73.806,'Queens'],
+  [40.75,-73.99,'Manhattan'],[40.65,-73.95,'Brooklyn'],[40.58,-74.15,'Staten Island']];
+ for(const [lat,lng,name] of stops){
+  assert.equal(boroughAt(lat,lng),name);
+  for(const label of [undefined,'Newark, NJ']){
+   const audit=auditCommercialRoute(route,profile,{destination:{lat,lng,label}});
+   assert.equal(audit.criticalNotices[0].code,'nycTrailerAccessUnverified');
+   assert.deepEqual(audit.criticalNotices[0].stopRoles,['destination']);
+   assert.ok(audit.sources.some(s=>s.id==='nycBoundaries'));
+  }
+  assert.equal(auditCommercialRoute(route,{...profile,trailerLengthFt:48},{origin:{lat,lng}}).status,'clear');
+ }
+ assert.equal(auditCommercialRoute(route,profile).status,'clear');
+ for(const [lat,lng] of [[40.692,-74.1811],[40.74,-74.03],[40.71,-73.66],[NaN,0],[null,null]]){
+  assert.equal(boroughAt(lat,lng),null);
+  assert.equal(auditCommercialRoute(route,profile,{origin:{lat,lng}}).status,'clear');
+ }
+});
+
+test('White House access review distinguishes named streets from a sign or a nearby through street',async()=>{
+ const {reviewPresentation}=await import('../src/assets/routing/ui-core.mjs');
+ const candidate=(road,geometryIndex=0)=>baseRoute([[38.8988,-77.0351],[38.92,-77.02]],
+  [{road,geometryIndex,instruction:'Pass E Executive Ave NW',lengthMeters:10000}]);
+ for(const road of ['E Executive Ave NW','West Executive Avenue N.W.']){
+  const checked=applyCommercialRouteAudit(candidate(road),profile);
+  assert.equal(checked.guidanceEligible,false);
+  assert.equal(checked.criticalNotices[0].geometryIndex,0);
+  assert.match(reviewPresentation(checked).message,/receiving office/);
+  assert.equal(auditCommercialRoute(candidate(road,1),profile).status,'clear');
+ }
+ const label='1600 Pennsylvania Ave NW, Washington, DC 20500';
+ const through=candidate('Pennsylvania Ave NW');
+ assert.equal(auditCommercialRoute(through,profile).status,'clear');
+ assert.equal(auditCommercialRoute(through,profile,{origin:{lat:40,lng:-78,label}}).status,'clear');
+ const checked=auditCommercialRoute(through,profile,{origin:{lat:38.8979,lng:-77.0366,label}});
+ assert.deepEqual(checked.criticalNotices[0].stopRoles,['origin']);
+ assert.equal(checked.criticalNotices[0].code,'whiteHouseAccessUnverified');
+});

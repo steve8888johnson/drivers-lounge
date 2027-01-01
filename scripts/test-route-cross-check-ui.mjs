@@ -110,3 +110,23 @@ test('a middle corridor conflict is not counted as a spelling discrepancy',()=>{
  assert.match(positive.bodyExtra,/origin pin kept as selected/);
  assert.match(positive.bodyExtra,/destination lookups differ by 98 m/);
 });
+
+test('dispatch request uses only the displayed stops and separates law, gate and corridor issues',async()=>{
+ const {dispatchRequest}=await import('../src/assets/routing/route-cross-check-ui.mjs');
+ const payload={origin:{label:'Terminal\nA'},destination:{label:'Delivery'},route:{profile:{grossWeightLb:80000,trailerLengthFt:53},
+  criticalNotices:[{code:'nycTrailerAccessUnverified',stopRoles:['destination'],title:'secret message'}]}};
+ const check={status:'blocked',pairEvidence:[{primaryCodes:[]},{primaryCodes:['whiteHouseAccessUnverified']}],
+  persistentGaps:{pairs:5,middle:20000},addressHolds:{destination:{meters:1888}}};
+ const text=dispatchRequest(check,payload);
+ assert.match(text,/Terminal A → Delivery/);
+ assert.match(text,/53 ft trailer, 80,000 lb/);
+ assert.match(text,/NYC DOT for destination/);
+ assert.match(text,/destination truck gate pin/);
+ assert.match(text,/permitted truck corridor/);
+ assert.doesNotMatch(text,/White House|secret|origin truck gate/);
+ assert.equal(dispatchRequest({...check,status:'aligned'},payload),'');
+ assert.equal(dispatchRequest({...check,secondaryError:'offline'},payload),'');
+ const turns=dispatchRequest({status:'review',accessReview:{uTurns:['origin','destination']}});
+ assert.equal(turns.match(/avoiding U-turns/g).length,2);
+ assert.match(dispatchRequest(check,{route:{profile:{hazmatCategories:['flammable']}}}),/tunnel restrictions/);
+});
