@@ -170,3 +170,23 @@ test('diagnostics require an opt-in on preview and never bypass a restriction',a
   }
  }
 });
+
+test('preview checks late alternatives without trusting client limits or skipping either route audit',async()=>{
+ for(const policy of [previewPolicy,productionPolicy])for(const blocked of [true,false]){
+  const calls=[];
+  const calculator=async(_,{providers:[p],expanded})=>{
+   calls.push(expanded);
+   const last=p.id==='here'?7:6;
+   const alternatives=Array.from({length:last},(_,i)=>({rank:i+2,result:makeResult(p.label,
+    i+2<last?{durationSeconds:0}:blocked&&p.id==='tomtom'&&i+2===last?{guidanceEligible:false,notices:[hereUTurn],criticalNotices:[hereUTurn]}:{})}));
+   return {...makeResult(p.label,{durationSeconds:0}),alternatives};
+  };
+  const {crossCheck,route}=await calculateConsensusTruckRoute({expanded:true,previewDiagnostics:true},{providers,calculator,policy});
+  const preview=policy===previewPolicy;
+  assert.deepEqual(calls,[preview,preview]);
+  assert.equal(route.guidanceEligible,preview&&!blocked);
+  assert.equal(crossCheck.pairEvidence.length,preview?42:9);
+  if(preview&&!blocked)assert.deepEqual([crossCheck.selectedPrimaryRank,crossCheck.selectedSecondaryRank],[7,6]);
+  else assert.equal(route.safetyRecord.decision,'blocked');
+ }
+});

@@ -129,30 +129,36 @@ async function requestJson(url,provider,fetcher){
  return payload;
 }
 
-async function calculateWithProvider(input,validation,selected,fetcher,{includeHereAlternatives=false,includeTomTomAlternatives=false}={}){
+// Preview can inspect the full supported alternative set in one call per
+// provider. Never use the client request body to choose these limits.
+export const alternateLimit=(provider,expanded)=>expanded?(provider==='here'?6:5):2;
+
+async function calculateWithProvider(input,validation,selected,fetcher,{includeHereAlternatives=false,includeTomTomAlternatives=false,expanded=false}={}){
+ const limit=alternateLimit(selected.id,expanded);
  const[origin,destination]=await Promise.all([resolveTruckStop(input?.origin,selected,fetcher),resolveTruckStop(input?.destination,selected,fetcher)]);
  if(origin.confidence<0.7||destination.confidence<0.7)throw providerError('One stop matched with low confidence. Add a full street address or confirm the map pin before routing.',{statusCode:422,retryable:false,provider:selected.label});
  if(selected.id==='tomtom'){
   const vehicle=toTomTomVehicleParams(validation.profile),url=buildTomTomRouteURL({origin,destination,profile:validation.profile,departureTime:input?.departureTime},selected.key);
-  if(includeTomTomAlternatives)url.searchParams.set('maxAlternatives','2');
+  if(includeTomTomAlternatives)url.searchParams.set('maxAlternatives',String(limit));
   const payload=await requestJson(url,selected,fetcher);
   const candidate=index=>applyCommercialRouteAudit(normalizeTomTomRoute(payload,validation.profile,index),validation.profile);
   const result={route:candidate(0),origin,destination,profileWarnings:[...validation.warnings,...vehicle.warnings]};
   if(!includeTomTomAlternatives)return result;
   const alternatives=[];
-  for(let index=1;index<Math.min(payload.routes.length,3);index++){
+  for(let index=1;index<Math.min(payload.routes.length,limit+1);index++){
    try{alternatives.push({rank:index+1,route:candidate(index)});}catch{/* Skip unusable candidates. */}
   }
   return{...result,alternatives};
  }
  const url=buildHereRouteURL({origin,destination,profile:validation.profile,departureTime:input?.departureTime},selected.key);
+ if(includeHereAlternatives)url.searchParams.set('alternatives',String(limit));
  const payload=await requestJson(url,selected,fetcher);
  const candidate=index=>applyCommercialRouteAudit(normalizeHereRoute(payload,validation.profile,index),validation.profile);
  const result={route:candidate(0),origin,destination,profileWarnings:validation.warnings};
  if(includeHereAlternatives){
   const alternatives=[];
-  // HERE was already asked for at most two alternatives. Do not make extra provider calls.
-  for(let index=1;index<Math.min(payload.routes.length,3);index++){
+  // All candidates must come from the original response.
+  for(let index=1;index<Math.min(payload.routes.length,limit+1);index++){
    try{alternatives.push({rank:index+1,route:candidate(index)});}catch{/* Malformed alternatives cannot enter the cross-check. */}
   }
   return{...result,alternatives};
@@ -160,14 +166,14 @@ async function calculateWithProvider(input,validation,selected,fetcher,{includeH
  return result;
 }
 
-export async function calculateTruckRoute(input,{fetcher=fetch,apiKey,provider,providers,includeHereAlternatives=false,includeTomTomAlternatives=false}={}){
+export async function calculateTruckRoute(input,{fetcher=fetch,apiKey,provider,providers,includeHereAlternatives=false,includeTomTomAlternatives=false,expanded=false}={}){
  const validation=validateTruckProfile(input?.profile);if(!validation.ready)throw Object.assign(Error(validation.errors[0]),{statusCode:422,retryable:false});
  const sequence=providerSequenceFromOptions({provider,apiKey,providers});if(!sequence.length)throw Object.assign(Error('Commercial truck routing is not configured yet.'),{statusCode:503,retryable:false});
  const failures=[];
  for(let index=0;index<sequence.length;index++){
   const selected=sequence[index];
   try{
-   const {alternatives,...result}=await calculateWithProvider(input,validation,selected,fetcher,{includeHereAlternatives,includeTomTomAlternatives});
+   const {alternatives,...result}=await calculateWithProvider(input,validation,selected,fetcher,{includeHereAlternatives,includeTomTomAlternatives,expanded});
    if(failures.length){
     const primary=failures.map(item=>item.provider).filter(Boolean).join(', ')||'Primary provider';
     result.profileWarnings.unshift(`${primary} was unavailable, so ${selected.label} produced this route candidate. Review all fallback limitations before guidance.`);

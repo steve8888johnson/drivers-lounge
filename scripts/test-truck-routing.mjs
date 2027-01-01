@@ -169,3 +169,23 @@ test('HERE shared boundaries preserve section-local notice spans and maneuver of
  assert.equal(result.guidanceEligible,false);
  assert.ok(buildHereRouteURL({origin:{},destination:{},profile},'fixture').searchParams.get('spans').split(',').includes('notices'));
 });
+
+test('only server options widen the provider search and the response size stays bounded',async()=>{
+ const input={origin:{lat:points[0][0],lng:points[0][1]},destination:{lat:points[2][0],lng:points[2][1]},profile,expanded:true};
+ for(const [provider,fixture,param,maximum] of [['here',herePayload,'alternatives',6],['tomtom',tomtomPayload,'maxAlternatives',5]]){
+  for(const expanded of [false,true]){
+   const limit=expanded?maximum:2;
+   let calls=0;
+   const fetcher=async url=>{
+    calls++;
+    assert.equal(new URL(url).searchParams.get(param),String(limit));
+    return Response.json({routes:Array(10).fill(fixture.routes[0])});
+   };
+   const result=await calculateTruckRoute(input,{fetcher,apiKey:'test-key',provider,includeHereAlternatives:true,includeTomTomAlternatives:true,expanded});
+   assert.equal(calls,1);
+   assert.equal(result.alternatives.length,limit);
+   assert.equal(result.alternatives.at(-1).rank,limit+1);
+   assert.ok(result.alternatives.every(a=>a.result.stopAudit.status==='clear'));
+  }
+ }
+});

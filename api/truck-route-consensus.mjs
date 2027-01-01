@@ -1,5 +1,5 @@
 import{candidateDiagnostics}from'../src/assets/routing/candidate-diagnostics.mjs';
-import{calculateTruckRoute,providerSequenceFromOptions}from'./truck-route.mjs';
+import{alternateLimit,calculateTruckRoute,providerSequenceFromOptions}from'./truck-route.mjs';
 import{applyRouteConsensus}from'../src/assets/routing/route-consensus.mjs';
 import{applyRouteIntegrityAudit}from'../src/assets/routing/route-integrity.mjs';
 import{applyRoutingPolicy,readRoutingPolicy}from'../src/assets/routing/routing-policy.mjs';
@@ -24,7 +24,8 @@ async function finalize(result,input,policy,now){
 export async function calculateConsensusTruckRoute(input,{calculator=calculateTruckRoute,providers=providerSequenceFromOptions(),policy=readRoutingPolicy(),now=new Date()}={}){
  if(!Array.isArray(providers)||!providers.length)throw Object.assign(Error('Commercial truck routing is not configured yet.'),{statusCode:503});
  const primaryProvider=providers[0],secondaryProvider=providers[1];
- const {alternatives=[],...primaryCandidate}=await calculator(input,{providers:[primaryProvider],includeHereAlternatives:primaryProvider.id==='here'&&secondaryProvider?.id==='tomtom'});
+ const expanded=policy.environment==='preview'&&primaryProvider.id==='here'&&secondaryProvider?.id==='tomtom';
+ const {alternatives=[],...primaryCandidate}=await calculator(input,{providers:[primaryProvider],expanded,includeHereAlternatives:primaryProvider.id==='here'&&secondaryProvider?.id==='tomtom'});
  const primary=applyRouteIntegrityAudit(primaryCandidate);
  if(providers.length<2){
   const crossCheck={
@@ -40,7 +41,7 @@ export async function calculateConsensusTruckRoute(input,{calculator=calculateTr
  const secondaryInput={...input,origin:{lat:primary.origin.lat,lng:primary.origin.lng,label:primary.origin.label},destination:{lat:primary.destination.lat,lng:primary.destination.lng,label:primary.destination.label}};
  let secondary,secondaryAlternatives;
  try{
-  const {alternatives:other=[],...candidate}=await calculator(secondaryInput,{providers:[secondaryProvider],includeTomTomAlternatives:primaryProvider.id==='here'&&secondaryProvider.id==='tomtom'});
+  const {alternatives:other=[],...candidate}=await calculator(secondaryInput,{providers:[secondaryProvider],expanded,includeTomTomAlternatives:primaryProvider.id==='here'&&secondaryProvider.id==='tomtom'});
   secondary=applyRouteIntegrityAudit(candidate);
   secondaryAlternatives=other;
  }
@@ -65,8 +66,12 @@ export async function calculateConsensusTruckRoute(input,{calculator=calculateTr
  let diagnostics;
  if(result.crossCheck.status!=='aligned'&&primaryProvider.id==='here'&&secondaryProvider.id==='tomtom'){
   // Preserve the existing preference for pairs using TomTom's first result.
-  const candidates=(first,others)=>[{rank:1,result:first},...others.slice(0,2).map(({rank,result})=>({rank,result:applyRouteIntegrityAudit(result)}))];
-  const here=candidates(primary,alternatives),tomtom=candidates(secondary,secondaryAlternatives);
+  const candidates=(first,others,provider)=>{
+   const limit=alternateLimit(provider,expanded);
+   return[{rank:1,result:first},...others.slice(0,limit)
+    .filter(({rank})=>Number.isInteger(rank)&&rank>1&&rank<=limit+1).map(({rank,result})=>({rank,result:applyRouteIntegrityAudit(result)}))];
+  };
+  const here=candidates(primary,alternatives,'here'),tomtom=candidates(secondary,secondaryAlternatives,'tomtom');
   if(inspect)diagnostics=candidateDiagnostics(here,tomtom);
   pairs:for(const right of tomtom){
    for(const left of here){
