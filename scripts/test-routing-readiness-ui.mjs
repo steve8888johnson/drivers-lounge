@@ -62,3 +62,12 @@ test('navigation keeps the badge on parked review for a single provider, includi
  assert.match(badge.textContent,/hold active/);
  assert.match(badge.className,/bad/);
 });
+
+test('the optional address lookup requires a ready HERE then TomTom preview',async()=>{
+ const {supportsAddressAudit}=await import('../src/assets/routing/routing-policy-ui.mjs');
+ const health={policy:{environment:'preview'},status:'dual_provider_ready',readiness:{releaseEligible:true},providers:['HERE Routing API v8','TomTom Routing API v1'],guidanceAllowed:true};
+ assert.equal(supportsAddressAudit(health),true);
+ for(const change of [{policy:{environment:'production'}},{policy:{environment:'preview',globalDisabled:true}},{readiness:null},{providers:[]},{providers:health.providers.toReversed()},{guidanceAllowed:false}])
+  assert.equal(supportsAddressAudit({...health,...change}),false);
+ assert.equal(supportsAddressAudit(undefined),false);
+});

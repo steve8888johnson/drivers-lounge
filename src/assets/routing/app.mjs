@@ -1,4 +1,4 @@
-import{refreshRoutingPolicyStatus}from'./routing-policy-ui.mjs';
+import{refreshRoutingPolicyStatus,supportsAddressAudit}from'./routing-policy-ui.mjs';
 import{
   distanceMeters,
   nearestGeometryDistance,
@@ -195,10 +195,13 @@ async function calculateRoute(event){
   const localDeparture=$('#departure-time').value;
   const departureTime=localDeparture?new Date(localDeparture).toISOString():null;
   const request=transformTruckRouteRequest({origin:state.originCoordinate||{address:originText},destination:{address:destinationText},departureTime,profile:validation.profile},{originInput:$('#origin'),destinationInput:$('#destination')});
+  if(!$('#address-audit-option').hidden&&$('#check-addresses').checked)request.previewAddressAudit=true;
   const response=await fetch(truckRouteConsensusPath,{method:'POST',cache:'no-store',headers:{'content-type':'application/json'},body:JSON.stringify(request)});
   const payload=await response.json().catch(()=>null);
   if(revision!==state.requestRevision)return;
   if(!response.ok||!(payload?.route?.geometry?.length>=2)||!Array.isArray(payload.route.steps)||!Array.isArray(payload.route.notices))throw new Error(payload?.error||'The routing service returned no usable route.');
+  if(request.previewAddressAudit&&!payload.route.crossCheck?.addressAudit&&payload.route.guidanceEligible)
+   throw Error('The address check did not complete. Try again while parked.');
   renderReview(payload,request.departureTime);refreshParkedReview();dispatchRouteResponse(document,payload);mapMessage(reviewPresentation(payload.route).message,'bad');
  }catch(error){if(revision===state.requestRevision){setStatus(error.message,'bad');mapMessage(error.message,'bad');$('#map-empty').hidden=false;}}
  finally{state.calculating=false;setLoading(false);updateReadiness();}
@@ -266,13 +269,16 @@ function bind(){
  $('#profile-toggle').addEventListener('click',()=>{const editor=$('#profile-editor'),open=editor.hidden;editor.hidden=!open;$('#profile-toggle').setAttribute('aria-expanded',String(open));});$('#show-profile').addEventListener('click',()=>{$('#profile-editor').hidden=false;$('#profile-toggle').setAttribute('aria-expanded','true');$('#profile-toggle').scrollIntoView({behavior:'smooth'});});
  $('#vehicle-preset').addEventListener('change',event=>applyPreset(event.target.value));$('#hazmat-enabled').addEventListener('change',()=>{$('#hazmat-editor').hidden=!$('#hazmat-enabled').checked;updateProfileStatus();});
  for(const element of $$('#profile-editor input:not(#permitted-load),#profile-editor select,#avoid-tolls,#route-preference,#departure-time'))for(const event of['input','change'])element.addEventListener(event,()=>{clearCalculatedRoute({keepInputs:true});updateProfileStatus();});
+ $('#check-addresses').addEventListener('change',()=>{clearCalculatedRoute({keepInputs:true});updateReadiness();});
  $('#permitted-load').addEventListener('change',()=>{clearCalculatedRoute({keepInputs:true});syncPermittedMode({announce:true});updateProfileStatus();});
  $('#save-profile').addEventListener('click',saveProfile);$('#clear-route').addEventListener('click',()=>clearCalculatedRoute({keepInputs:false}));$('#route-confirmed').addEventListener('change',updateReadiness);$('#start-guidance').addEventListener('click',startGuidance);$('#stop-guidance').addEventListener('click',()=>stopGuidance());$('#recenter').addEventListener('click',()=>{if(state.latestPosition&&state.map)state.map.setView([state.latestPosition.coords.latitude,state.latestPosition.coords.longitude],16);});$('#fit-route').addEventListener('click',()=>state.routeLine&&state.map?.fitBounds(state.routeLine.getBounds(),{padding:[35,35]}));
  window.addEventListener('online',updateNetwork);window.addEventListener('offline',updateNetwork);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&state.watchId===null)refreshParkedReview();if(document.visibilityState==='visible'&&state.watchId!==null&&!state.wakeLock)void requestWakeLock();});window.addEventListener('beforeunload',()=>stopGuidance(''));window.addEventListener('dl-native-pause',()=>{if(state.watchId!==null||document.body.classList.contains('drive-mode'))stopGuidance('Guidance paused while the app was hidden. Restart when safely in the foreground.');});window.addEventListener('dl-native-voice-unavailable',()=>guidanceWarning('Voice is unavailable. Stop safely before checking on-screen directions.'));
 }
 
 function boot(){
- loadProfile();initMap();bind();updateNetwork();void refreshRoutingPolicyStatus();syncPermittedMode();updateReadiness();
+ loadProfile();initMap();bind();updateNetwork();void refreshRoutingPolicyStatus().then(health=>{
+  if(supportsAddressAudit(health))$('#address-audit-option').hidden=false;
+ });syncPermittedMode();updateReadiness();
  const now=new Date(Date.now()+15*60*1000);now.setMinutes(Math.ceil(now.getMinutes()/15)*15,0,0);$('#departure-time').value=formatLocalDateTimeInput(now);
 }
 boot();

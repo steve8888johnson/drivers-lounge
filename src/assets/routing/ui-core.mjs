@@ -89,11 +89,15 @@ export function reviewPresentation(route){
  }else if(codes.has('violatedAvoidUTurns')){
   message=turn?'Guidance locked. U-turn risk near '+turn+'. While parked, confirm truck access with the facility before recalculating.':
    'Guidance locked. A U-turn was flagged. While parked, confirm the truck entrance with the facility before recalculating.';
+ }else if(codes.has('truckAddressUnverified')){
+  message='Guidance locked. Confirm the '+(stopHint(Object.keys(route?.crossCheck?.addressHolds||{}))||'truck entrances')+' with dispatch. The address check failed.';
  }else if(codes.has('secondaryProviderUnavailable')){
   message='Guidance locked. Independent verification is unavailable. Retry while parked when both providers are available.';
  }else if(route?.crossCheck?.status==='review'||route?.crossCheck?.status==='blocked'){
   const flags=route.crossCheck.flags;
-  if(Array.isArray(flags)&&flags.length===1&&flags[0]==='roadNames')
+  if(Array.isArray(flags)&&flags.includes('corridor'))
+   message='Guidance locked. The middle paths disagree. Confirm the permitted truck corridor while parked.';
+  else if(Array.isArray(flags)&&flags.length===1&&flags[0]==='roadNames')
    message='Guidance locked. Road names differ. Compare the approaches, ramps and exits while parked.';
   else if(Array.isArray(flags)&&flags.includes('geometry'))
    message='Guidance locked. The providers show different paths. Confirm the truck entrances and compare the corridors while parked.';

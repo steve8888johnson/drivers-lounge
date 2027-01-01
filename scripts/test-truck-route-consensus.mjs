@@ -309,3 +309,35 @@ test('persistent gaps require complete evidence from every non-vetoed pair',asyn
  assert.deepEqual(persistentGaps([zone,{...small,veto:true}]),{pairs:1,origin:800,middle:5010});
  assert.deepEqual(persistentGaps([{...zone,middle:{samples:80,p95Meters:5000}},zone]),{pairs:2,origin:800});
 });
+
+test('optional address check on the regular preview has no diagnostic payload or extra pin lookups',async()=>{
+ let calls=0;
+ const calculator=async(_,{providers:[p]})=>makeResult(p.label);
+ const geocoder=async()=>{calls++;return {lat:end[0]+.006,lng:end[1],label:'private',resultType:'Point Address',confidence:1}};
+ const body={origin:{lat:start[0],lng:start[1]},destination:{address:'sample destination'},previewAddressAudit:true};
+ for(const [policy,enabled] of [[productionPolicy,true],[previewPolicy,false],[previewPolicy,true]]){
+  const r=await calculateConsensusTruckRoute({...body,previewAddressAudit:enabled},{providers,calculator,policy,geocoder});
+  const checked=policy===previewPolicy&&enabled;
+  assert.equal(r.previewDiagnostics,undefined);
+  assert.equal(!!r.crossCheck.addressAudit,checked);
+  assert.equal(r.route.guidanceEligible,!checked);
+  if(checked){
+   assert.deepEqual(r.crossCheck.addressAudit.origin,{status:'skipped'});
+   assert.ok(r.crossCheck.addressAudit.destination.meters>500);
+   assert.equal(r.crossCheck.addressHolds.destination.status,'separated');
+   assert.doesNotMatch(JSON.stringify(r.crossCheck.addressAudit),/private|destination label|Point Address|lng|lat/);
+  }
+ }
+ assert.equal(calls,1);
+ await assert.rejects(calculateConsensusTruckRoute(body,{providers:[providers[0]],calculator,policy:previewPolicy,geocoder}),/requires both providers/);
+});
+
+test('an audited failed comparison includes aggregate gaps without exposing alternatives',async()=>{
+ const r=await calculateConsensusTruckRoute({origin:{address:'sample'},destination:{lat:end[0],lng:end[1]},previewAddressAudit:true},
+ {providers,policy:previewPolicy,calculator:async(_,{providers:[p]})=>p.id==='here'?blockedPrimary():makeResult(p.label),
+ geocoder:async()=>({lat:start[0],lng:start[1],resultType:'Point Address',confidence:.9})});
+ assert.equal(r.previewDiagnostics,undefined);
+ assert.equal(r.crossCheck.addressAudit.origin.meters,0);
+ assert.deepEqual(r.crossCheck.persistentGaps,{pairs:0});
+ assert.equal(r.route.safetyRecord.decision,'blocked');
+});

@@ -1,4 +1,4 @@
-import{approachGaps}from'./candidate-diagnostics.mjs';
+import{approachGaps,middleGap}from'./candidate-diagnostics.mjs';
 import{distanceMeters,nearestGeometryDistance}from'./core.mjs';
 
 const finite=(value,fallback=0)=>{const number=Number(value);return Number.isFinite(number)?number:fallback};
@@ -228,6 +228,12 @@ export function compareCommercialRoutes(primary,secondary,{primaryProvider=prima
  const approaches=approachGaps(primary?.geometry,secondary?.geometry);
  const separated=Object.values(approaches).some(g=>g?.samples===42&&g.maxMeters>500);
  if(separated)flags.push('approach');
+ // Check apparently similar pairs at equal travel intervals. Dense street
+ // vertices near the stops can mask a split across the middle of the trip.
+ // This check can only add a hold. Other path and restriction flags stand.
+ const middle=flags.every(f=>f==='roadNames')?middleGap(primary?.geometry,secondary?.geometry):null;
+ const corridor=middle?.samples>=20&&middle.p95Meters>1000&&middle.within150Pct<50;
+ if(corridor)flags.push('corridor');
  let status='aligned';
  if(!primary?.guidanceEligible||!secondary?.guidanceEligible||primaryCritical||secondaryCritical){status='blocked';reasons.push('At least one professional provider returned a critical restriction or non-guidance route.');}
  if(endpoints.startMeters>500||endpoints.endMeters>500){status='blocked';reasons.push('Provider routes do not share sufficiently close start and destination access points.');}
@@ -236,6 +242,10 @@ export function compareCommercialRoutes(primary,secondary,{primaryProvider=prima
  if(separated){
   if(status==='aligned')status='review';
   reasons.push('The providers differ by more than 500 m near a stop. Confirm the truck entrance and approach while parked.');
+ }
+ if(corridor){
+  if(status==='aligned')status='review';
+  reasons.push('The providers use different roads through the middle of this trip. Confirm the truck corridor with dispatch.');
  }
  if(!reasons.length)reasons.push('The two professional route candidates are within the current alignment thresholds.');
  const confidence=status==='aligned'?'high':status==='review'?'limited':'blocked';
@@ -251,7 +261,7 @@ export function compareCommercialRoutes(primary,secondary,{primaryProvider=prima
    maxSeparationMeters:maxSeparation,
    roadNameOverlapPct:Math.round(roads.score*1000)/10,
    endpointDeltaMeters:endpoints,
-   approaches,
+   approaches,...(middle?{middle}:{}),
    sampleCount:forward.samples+reverse.samples
   },
   roads,reasons,flags,

@@ -1,5 +1,10 @@
 const $=selector=>document.querySelector(selector);
 function setMapMessage(message){const box=$('#map-message');if(!box||!message)return;box.textContent=message;box.className='map-message bad';box.hidden=false;}
+export function supportsAddressAudit(health){
+ return health?.policy?.environment==='preview'&&health.policy.globalDisabled!==true&&
+  health.status==='dual_provider_ready'&&health.guidanceAllowed===true&&health.readiness?.releaseEligible===true&&
+  health.providers?.[0]==='HERE Routing API v8'&&health.providers?.[1]==='TomTom Routing API v1';
+}
 export async function refreshRoutingPolicyStatus({fetcher=fetch}={}){
  const badge=$('#engine-badge');if(!badge)return null;
  try{

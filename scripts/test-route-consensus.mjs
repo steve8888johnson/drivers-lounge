@@ -124,3 +124,18 @@ test('different approaches on the same named road trigger review even when the e
   assert.ok(result.metrics.approaches[reverse?'destination':'origin'].maxMeters>500);
  }
 });
+
+test('same road names and endpoints cannot hide a sustained interior detour',()=>{
+ const a=Array.from({length:241},(_,i)=>[40+i*.001,-75]);
+ const b=a.map(([lat,lng],i)=>[lat,lng+Math.max(0,Math.min(1,(i-24)/20,(216-i)/20))*.015]);
+ for(const [x,y] of [[a,b],[b,a]]){
+  const r=compareCommercialRoutes(route('A',x),route('B',y));
+  assert.equal(r.status,'review');
+  assert.equal(r.guidanceEligible,false);
+  assert.deepEqual(r.flags,['corridor']);
+  assert.ok(r.metrics.middle.p95Meters>1000);
+  assert.ok(r.metrics.middle.within150Pct<50);
+  assert.equal(r.metrics.approaches.origin.maxMeters,0);
+ }
+ assert.equal(compareCommercialRoutes(route('A',a),route('B',a)).status,'aligned');
+});

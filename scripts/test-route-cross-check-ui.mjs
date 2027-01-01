@@ -99,3 +99,14 @@ test('parked review flags address holds separately from persistent approach spli
  assert.match(y.bodyExtra,/origin address check inconclusive/);
  assert.doesNotMatch(y.bodyExtra,/All 0|0 m/);
 });
+
+test('a middle corridor conflict is not counted as a spelling discrepancy',()=>{
+ const pairEvidence=[{status:'review',flags:['roadNames','corridor'],metrics:{middle:{p95Meters:1510,within150Pct:18.4}}},{status:'ineligible'}];
+ const view=crossCheckPresentation({status:'blocked',pairEvidence});
+ assert.match(view.bodyExtra,/18.4%/);
+ assert.doesNotMatch(view.bodyExtra,/only the road-name/);
+ assert.equal(lockedPairSummary(pairEvidence).path,1);
+ const positive=crossCheckPresentation({status:'aligned',addressAudit:{origin:{status:'skipped'},destination:{status:'compared',meters:98}}});
+ assert.match(positive.bodyExtra,/origin pin kept as selected/);
+ assert.match(positive.bodyExtra,/destination lookups differ by 98 m/);
+});

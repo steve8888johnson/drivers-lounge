@@ -42,6 +42,10 @@
         <label>Destination<input id="destination" name="destination" autocomplete="street-address" placeholder="Full address or verified facility" required></label>
         <p class="legal-note">Choose an exact address, facility or GPS point for live guidance. A city, state or road-only match may be shown for planning but cannot start guidance.</p>
         <div class="two-column"><label>Departure<input id="departure-time" type="datetime-local"></label><label>Route preference<select id="route-preference"><option value="fast">Practical / fastest</option><option value="short">Shortest sensible route</option></select></label></div>
+        <div id="address-audit-option" hidden>
+          <label class="check-row"><input id="check-addresses" type="checkbox" autocomplete="off" aria-describedby="address-audit-help"> Cross-check typed addresses with TomTom</label>
+          <p class="legal-note" id="address-audit-help">Preview only. Adds one lookup per typed address. Selected pins and GPS stay fixed. Confirm truck entrances with dispatch.</p>
+        </div>
         <label class="check-row"><input id="avoid-tolls" type="checkbox"> Avoid toll roads when the provider can find a reasonable truck route</label>
       </section>
 

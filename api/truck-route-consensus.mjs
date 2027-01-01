@@ -75,6 +75,8 @@ export async function calculateConsensusTruckRoute(input,{calculator=calculateTr
  if(!Array.isArray(providers)||!providers.length)throw Object.assign(Error('Commercial truck routing is not configured yet.'),{statusCode:503});
  const primaryProvider=providers[0],secondaryProvider=providers[1];
  const expanded=policy.environment==='preview'&&primaryProvider.id==='here'&&secondaryProvider?.id==='tomtom';
+ if(policy.environment==='preview'&&input?.previewAddressAudit===true&&!expanded)
+  throw Object.assign(Error('The requested address check requires both providers. Try again while parked.'),{statusCode:503});
  const {alternatives=[],...primaryCandidate}=await calculator(input,{providers:[primaryProvider],expanded,includeHereAlternatives:primaryProvider.id==='here'&&secondaryProvider?.id==='tomtom'});
  const primary=applyRouteIntegrityAudit(primaryCandidate);
  if(providers.length<2){
@@ -113,7 +115,7 @@ export async function calculateConsensusTruckRoute(input,{calculator=calculateTr
  });
  const pairEvidence=[evidence(1,1,primary,secondary,result.crossCheck)];
  const inspect=policy.environment==='preview'&&input?.previewDiagnostics===true;
- const audit=expanded&&inspect&&input.previewAddressAudit===true;
+ const audit=expanded&&input?.previewAddressAudit===true;
  const addresses=audit?await addressCheck(input,primary,secondaryProvider,geocoder):null;
  let diagnostics;
  if(result.crossCheck.status!=='aligned'&&primaryProvider.id==='here'&&secondaryProvider.id==='tomtom'){
@@ -143,14 +145,19 @@ export async function calculateConsensusTruckRoute(input,{calculator=calculateTr
     break pairs;
    }
   }
-  if(inspect&&result.crossCheck.status!=='aligned'){
-   diagnostics=candidateDiagnostics(here,tomtom);
-   diagnostics.approaches=compareCandidateZones(here,tomtom,pairEvidence);
-   result.crossCheck.persistentGaps=persistentGaps(diagnostics.approaches);
+  if((inspect||audit)&&result.crossCheck.status!=='aligned'){
+   const zones=compareCandidateZones(here,tomtom,pairEvidence);
+   result.crossCheck.persistentGaps=persistentGaps(zones);
+   if(inspect){
+    diagnostics=candidateDiagnostics(here,tomtom);
+    diagnostics.approaches=zones;
+   }
   }
  }
  if(addresses){
-  diagnostics={...diagnostics,addresses};
+  if(inspect)diagnostics={...diagnostics,addresses};
+  result.crossCheck.addressAudit=Object.fromEntries(Object.entries(addresses).map(([side,entry])=>
+   [side,{status:entry.status,...(Number.isFinite(entry.meters)?{meters:entry.meters}:{})}]));
   applyAddressCheck(result,addresses);
  }
  if(result.crossCheck.status!=='aligned'){

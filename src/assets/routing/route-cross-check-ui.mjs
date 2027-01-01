@@ -15,7 +15,7 @@ export function lockedPairSummary(pairs){
  for(const p of pairs){
   const flags=Array.isArray(p.flags)?p.flags:[];
   if(p.status==='ineligible'||p.primaryCodes?.length||p.secondaryCodes?.length||flags.includes('primaryBlocked')||flags.includes('secondaryBlocked'))counts.excluded++;
-  else if(flags.includes('geometry')||flags.includes('accessPoints')||flags.includes('approach'))counts.path++;
+  else if(flags.includes('geometry')||flags.includes('corridor')||flags.includes('accessPoints')||flags.includes('approach'))counts.path++;
   else if(flags.includes('distance')||flags.includes('time'))counts.travel++;
   else if(p.status==='review'&&flags.length===1&&flags[0]==='roadNames')counts.names++;
   else counts.other++;
@@ -31,6 +31,20 @@ function reviewHint(counts,total){
  return '';
 }
 
+function addressSummary(crossCheck){
+ const checked=crossCheck.addressAudit;
+ if(!checked)return '';
+ const parts=[];
+ for(const side of ['origin','destination']){
+  const value=checked[side];
+  if(crossCheck.addressHolds?.[side])continue;
+  if(value?.status==='skipped')parts.push(side+' pin kept as selected');
+  if(value?.status==='compared'&&Number.isInteger(value.meters)&&value.meters>=0)
+   parts.push(side+' lookups differ by '+value.meters.toLocaleString()+' m');
+ }
+ return parts.length?'Address check — '+parts.join(', ')+'. Confirm actual truck gates separately.':'';
+}
+
 export function crossCheckPresentation(crossCheck={}){
  const status=String(crossCheck?.status||'unknown');
  const providers=providerNames(crossCheck),metrics=crossCheck?.metrics||{};
@@ -39,9 +53,11 @@ export function crossCheckPresentation(crossCheck={}){
   if(Number.isFinite(Number(metrics.distanceDeltaPct)))details.push(`distance difference ${rounded(metrics.distanceDeltaPct)}%`);
   if(Number.isFinite(Number(metrics.p95SeparationMeters)))details.push(`95% route separation within ${Math.round(Number(metrics.p95SeparationMeters)).toLocaleString()} m`);
   if(Number.isFinite(Number(metrics.roadNameOverlapPct)))details.push(`named-road overlap ${rounded(metrics.roadNameOverlapPct)}%`);
-  return{tone:'good',eyebrow:'INDEPENDENT ROUTE CHECK',title:'Professional providers aligned',body:`${providers.join(' and ')||'Two configured providers'} produced route candidates within the current safety thresholds${details.length?`: ${details.join(' · ')}`:'.'}`,badge:'Cross-checked'};
+  return{tone:'good',eyebrow:'INDEPENDENT ROUTE CHECK',title:'Professional providers aligned',body:`${providers.join(' and ')||'Two configured providers'} produced route candidates within the current safety thresholds${details.length?`: ${details.join(' · ')}`:'.'}`,badge:'Cross-checked',...(crossCheck.addressAudit?{bodyExtra:' '+addressSummary(crossCheck)}:{})};
  }
  const differences=[];
+ const auditText=addressSummary(crossCheck);
+ if(auditText)differences.push(auditText.slice(0,-1));
  for(const side of ['origin','destination']){
   const hold=crossCheck.addressHolds?.[side];
   if(!hold)continue;
@@ -73,6 +89,8 @@ export function crossCheckPresentation(crossCheck={}){
  }
  const pairs=crossCheck?.pairEvidence;
  const counts=lockedPairSummary(pairs);
+ const split=counts&&pairs.find(p=>p.flags?.includes('corridor')&&Number.isFinite(p.metrics?.middle?.within150Pct));
+ if(split)differences.push('A route pair with similar trip totals still splits in the middle. Only '+split.metrics.middle.within150Pct+'% of its middle samples were within 150 m of the other route. Verify the truck corridor');
  if(counts&&pairs.length>1){
   differences.push('None of '+pairs.length+' route pairs passed');
   const hint=reviewHint(counts,pairs.length);

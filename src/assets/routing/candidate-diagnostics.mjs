@@ -179,7 +179,7 @@ export function compareCandidateZones(here,tomtom,pairs){
   const veto=pair.status==='ineligible'||pair.primaryCodes.length>0||pair.secondaryCodes.length>0||
    pair.flags.includes('primaryBlocked')||pair.flags.includes('secondaryBlocked');
   zones.push({ranks:pair.ranks,veto,...(pair.metrics?.approaches??approachGaps(a.path,b.path)),
-   middle:compareMiddle(a.path,b.path,a.samples,b.samples)});
+   middle:pair.metrics?.middle??compareMiddle(a.path,b.path,a.samples,b.samples)});
  }
  return zones;
 }
