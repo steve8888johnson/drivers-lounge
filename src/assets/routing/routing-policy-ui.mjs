@@ -5,13 +5,18 @@ export async function refreshRoutingPolicyStatus({fetcher=fetch}={}){
  try{
   const response=await fetcher('/api/truck-route-health',{cache:'no-store'}),data=await response.json();
   if(!response.ok)throw Error(data?.error||'Routing health check failed.');
-  if(data.configured&&data.guidanceAllowed!==false){badge.textContent=data.crossCheckConfigured?'Dual-provider engine ready':'Commercial engine configured';badge.className='status-chip good';}
-  else if(data.configured){
-   const killed=Boolean(data.policy?.globalDisabled);badge.textContent=killed?'Routing safety hold active':'Guidance requires independent verification';badge.className='status-chip bad';
-   setMapMessage(killed?'Routing guidance is temporarily disabled by the safety operations policy.':'Production guidance remains blocked until two professional truck-routing providers are configured and aligned.');
+  const ready=data.status==='dual_provider_ready'&&data.configured===true&&
+   data.guidanceAllowed===true&&data.crossCheckConfigured===true&&data.readiness?.releaseEligible===true&&
+   data.policy?.globalDisabled!==true;
+  if(ready){
+   badge.textContent='Two routing providers connected';badge.className='status-chip good';
+  }else if(data.policy?.globalDisabled){
+   badge.textContent='Routing safety hold active';badge.className='status-chip bad';
+   setMapMessage('Routing guidance is temporarily disabled by the safety operations policy.');
+  }else if(data.configured){
+   badge.textContent='Parked review only';badge.className='status-chip warning';
+   setMapMessage('Guidance requires agreement between two independent professional truck-routing providers.');
   }else{badge.textContent='Engine setup required';badge.className='status-chip warning';}
   badge.dataset.policyVersion=String(data.policy?.version||'');return data;
  }catch(error){badge.textContent='Engine status unavailable';badge.className='status-chip bad';return{error:String(error?.message||error)};}
 }
-function attach(){void refreshRoutingPolicyStatus();}
-if(typeof document!=='undefined'){if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',attach,{once:true});else attach();}

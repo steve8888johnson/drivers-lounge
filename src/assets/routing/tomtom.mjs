@@ -62,8 +62,8 @@ const pointIndexFor=(instruction,geometry)=>{
 };
 const notice=(code,title,severity='info')=>({code,title,severity});
 
-export function normalizeTomTomRoute(payload,profileInput={}){
- const route=payload?.routes?.[0];if(!route)throw new Error('The commercial routing fallback returned no route.');
+export function normalizeTomTomRoute(payload,profileInput={},index=0){
+ const route=payload?.routes?.[index];if(!route)throw new Error('The commercial routing fallback returned no route.');
  const geometry=[];
  for(const leg of route.legs||[]){
   const points=(leg.points||[]).map(coordinateOf).filter(Boolean);
@@ -81,7 +81,8 @@ export function normalizeTomTomRoute(payload,profileInput={}){
    action:String(item.maneuver||item.instructionType||'continue').toLowerCase(),
    instruction:String(item.message||item.combinedMessage||item.maneuver||'Continue'),
    direction:String(item.maneuver||''),
-   road:String(item.street||item.signpostText||(item.roadNumbers||[]).join(' / ')||''),
+   roadNumbers:Array.isArray(item.roadNumbers)?item.roadNumbers.filter(value=>typeof value==='string').slice(0,6):[],
+   road:String(item.street||item.signpostText||(Array.isArray(item.roadNumbers)?item.roadNumbers:[]).join(' / ')||''),
    lengthMeters:Math.max(0,nextOffset-routeOffset),
    durationSeconds:Math.max(0,nextTime-travelTime),
    coordinate,
@@ -94,6 +95,7 @@ export function normalizeTomTomRoute(payload,profileInput={}){
   });
  }
  const notices=[];
+ if(steps.some(step=>step.action==='make_uturn'))notices.push(notice('violatedAvoidUTurns','TomTom returned a U-turn maneuver. Guidance is blocked until a route without the maneuver is independently verified.','critical'));
  for(const section of route.sections||[]){
   const sectionType=String(section.sectionType||'').toUpperCase();
   const travelMode=String(section.travelMode||'').toLowerCase();

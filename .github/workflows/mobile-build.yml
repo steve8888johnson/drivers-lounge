@@ -10,7 +10,7 @@ concurrency:
   group: native-preview-${{ github.ref }}
   cancel-in-progress: true
 env:
-  DL_API_ORIGIN: https://drivers-lounge-d5b2e2l0y-steves-projects-c46af6ff.vercel.app
+  DL_API_ORIGIN: ${{ vars.DL_PREVIEW_API_ORIGIN || 'https://driverslounge.app' }}
 jobs:
   android:
     runs-on: ubuntu-24.04

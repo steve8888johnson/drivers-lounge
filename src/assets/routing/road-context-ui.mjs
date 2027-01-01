@@ -1,13 +1,9 @@
 import{nearestGeometryDistance}from'./core.mjs';
 import{providerRoadContextAt}from'./road-context.mjs';
 
-const ROUTE_KEY='dl-routing-last-candidate-v1';
+import{getReviewedRoute}from'./ui-core.mjs';
 const $=selector=>document.querySelector(selector);
 let patched=false;
-
-function savedRoute(){
- try{return JSON.parse(localStorage.getItem(ROUTE_KEY)||'null')?.route||null}catch{return null}
-}
 
 function ensureHud(){
  const stats=$('.drive-stats');
@@ -25,7 +21,7 @@ function clearContext(){
 }
 
 export function updateProviderRoadContext(position){
- ensureHud();const route=savedRoute(),geometry=route?.geometry;if(!route||!Array.isArray(geometry)||geometry.length<2){clearContext();return null;}
+ ensureHud();const route=getReviewedRoute(),geometry=route?.geometry;if(!route||!Array.isArray(geometry)||geometry.length<2){clearContext();return null;}
  const latitude=Number(position?.coords?.latitude),longitude=Number(position?.coords?.longitude);if(!Number.isFinite(latitude)||!Number.isFinite(longitude)){clearContext();return null;}
  const nearest=nearestGeometryDistance([latitude,longitude],geometry);if(!Number.isFinite(nearest?.distance)){clearContext();return null;}
  const context=providerRoadContextAt(route,nearest.index),limit=$('#provider-speed-limit'),lane=$('#provider-lane-guidance');
@@ -40,5 +36,5 @@ function patchGeolocation(){
  navigator.geolocation.watchPosition=(success,error,options)=>original(position=>{try{updateProviderRoadContext(position)}catch{/* Context is advisory and must never stop core guidance. */}success(position);},error,options);
 }
 
-function attach(){ensureHud();patchGeolocation();window.addEventListener('storage',event=>{if(event.key===ROUTE_KEY)clearContext();});}
+function attach(){ensureHud();patchGeolocation();document.addEventListener('routing-review-cleared',clearContext);document.addEventListener('routing-guidance-stopped',clearContext);}
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',attach,{once:true});else attach();

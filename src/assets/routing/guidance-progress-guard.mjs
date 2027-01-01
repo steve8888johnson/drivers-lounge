@@ -1,10 +1,9 @@
 import{createRouteProgressTracker}from'./route-progress.mjs';
 
-const ROUTE_KEY='dl-routing-last-candidate-v1';
+import{getReviewedRoute}from'./ui-core.mjs';
 const $=selector=>document.querySelector(selector);
 let installed=false,lastSpokenReason='',lastSpokenAt=0;
 
-function savedRoute(){try{return JSON.parse(localStorage.getItem(ROUTE_KEY)||'null')?.route||null}catch{return null}}
 function driving(){return Boolean(document.body?.classList.contains('drive-mode'))}
 function speak(message,reason){
  if(!('speechSynthesis'in window)||!message)return;
@@ -35,16 +34,17 @@ export function installGuidanceProgressGuard({scope=globalThis}={}){
  const geolocation=scope.navigator?.geolocation;if(installed||!geolocation?.watchPosition)return false;
  installed=true;const nativeWatch=geolocation.watchPosition.bind(geolocation);
  geolocation.watchPosition=(success,error,options)=>{
-  const route=savedRoute(),tracker=route?.geometry?.length>=2?createRouteProgressTracker(route):null;
+  const guidanceWatch=driving(),route=getReviewedRoute(),tracker=route?.geometry?.length>=2?createRouteProgressTracker(route):null;
   return nativeWatch(position=>{
-   if(!driving()||!tracker){clearHold();success(position);return;}
+   if(!guidanceWatch){success(position);return;}
+   if(!driving()||route!==getReviewedRoute()||!tracker)return;
    const result=tracker.update(position);dispatch(result);
    if(!result.accept){showHold(result);return;}
    if(result.status==='advanced'||result.status==='anchored'||result.status==='forward-reanchored'||result.status==='minor-backward-jitter')clearHold();
    success(position);
   },error,options);
  };
- window.addEventListener('storage',event=>{if(event.key===ROUTE_KEY)clearHold();});
+ document.addEventListener('routing-review-cleared',clearHold);document.addEventListener('routing-guidance-stopped',clearHold);
  window.addEventListener('beforeunload',clearHold);
  return true;
 }

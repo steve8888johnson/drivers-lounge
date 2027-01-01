@@ -35,3 +35,10 @@ test('route response event publishes normalized payload without exposing fetch i
  assert.equal(events.length,1);assert.equal(events[0].type,'routing-route-response');assert.equal(events[0].detail,payload);
  assert.equal(dispatchRouteResponse(null,payload),false);
 });
+
+test('parked review reports measured differences without filling missing values with zero',()=>{
+ const view=crossCheckPresentation({status:'review',metrics:{distanceDeltaPct:28.5,roadNameOverlapPct:15.2}});
+ assert.match(view.bodyExtra,/28.5%/);
+ assert.match(view.bodyExtra,/15.2%/);
+ assert.equal(crossCheckPresentation({status:'blocked'}).bodyExtra,'');
+});

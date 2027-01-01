@@ -1,3 +1,4 @@
+import{candidateDiagnostics}from'../src/assets/routing/candidate-diagnostics.mjs';
 import{calculateTruckRoute,providerSequenceFromOptions}from'./truck-route.mjs';
 import{applyRouteConsensus}from'../src/assets/routing/route-consensus.mjs';
 import{applyRouteIntegrityAudit}from'../src/assets/routing/route-integrity.mjs';
@@ -22,31 +23,75 @@ async function finalize(result,input,policy,now){
 
 export async function calculateConsensusTruckRoute(input,{calculator=calculateTruckRoute,providers=providerSequenceFromOptions(),policy=readRoutingPolicy(),now=new Date()}={}){
  if(!Array.isArray(providers)||!providers.length)throw Object.assign(Error('Commercial truck routing is not configured yet.'),{statusCode:503});
- const primaryProvider=providers[0],primary=applyRouteIntegrityAudit(await calculator(input,{providers:[primaryProvider]}));
+ const primaryProvider=providers[0],secondaryProvider=providers[1];
+ const {alternatives=[],...primaryCandidate}=await calculator(input,{providers:[primaryProvider],includeHereAlternatives:primaryProvider.id==='here'&&secondaryProvider?.id==='tomtom'});
+ const primary=applyRouteIntegrityAudit(primaryCandidate);
  if(providers.length<2){
   const crossCheck={
    schema:'dl-route-consensus/v1',status:'single-provider',confidence:'unverified',checkedAt:new Date(now).toISOString(),
-   providers:[primaryProvider.label],guidanceEligible:Boolean(primary.route?.guidanceEligible),
+   providers:[primaryProvider.label],guidanceEligible:false,
    reasons:['Only one professional truck-routing provider is configured. This route has not been independently cross-checked.'],
-   notice:{code:'singleProviderRoute',title:'Independent provider cross-check is not configured. Treat this as a single-provider route candidate.',severity:'warning',blocking:false},
+   notice:{code:'singleProviderRoute',title:'Only one provider is available. This route is for parked review only.',severity:'critical',blocking:true},
    configuredProviders:providers.map(providerSummary)
   };
   const notices=[...(primary.route?.notices||[]),crossCheck.notice];
-  return finalize({...primary,route:{...primary.route,notices,crossCheck},crossCheck},input,policy,now);
+  return finalize({...primary,route:{...primary.route,notices,crossCheck,guidanceEligible:false,criticalNotices:[...(primary.route.criticalNotices||[]),crossCheck.notice]},crossCheck},input,policy,now);
  }
- const secondaryProvider=providers[1];
  const secondaryInput={...input,origin:{lat:primary.origin.lat,lng:primary.origin.lng,label:primary.origin.label},destination:{lat:primary.destination.lat,lng:primary.destination.lng,label:primary.destination.label}};
- let secondary;
- try{secondary=applyRouteIntegrityAudit(await calculator(secondaryInput,{providers:[secondaryProvider]}));}
+ let secondary,secondaryAlternatives;
+ try{
+  const {alternatives:other=[],...candidate}=await calculator(secondaryInput,{providers:[secondaryProvider],includeTomTomAlternatives:primaryProvider.id==='here'&&secondaryProvider.id==='tomtom'});
+  secondary=applyRouteIntegrityAudit(candidate);
+  secondaryAlternatives=other;
+ }
  catch(error){
   const notice={code:'secondaryProviderUnavailable',title:`${secondaryProvider.label} could not independently verify this route. Guidance is blocked until the cross-check succeeds.`,severity:'critical',blocking:true};
   const notices=[...(primary.route?.notices||[]),notice],criticalNotices=[...(primary.route?.criticalNotices||[]),notice];
   const crossCheck={schema:'dl-route-consensus/v1',status:'blocked',confidence:'blocked',providers:[primaryProvider.label,secondaryProvider.label],guidanceEligible:false,reasons:[String(error?.message||'Secondary provider unavailable')],notice,secondaryError:String(error?.message||'Secondary provider unavailable'),configuredProviders:providers.map(providerSummary)};
   return finalize({...primary,route:{...primary.route,notices,criticalNotices,guidanceEligible:false,crossCheck},crossCheck},input,policy,now);
  }
- const result=applyRouteConsensus(primary,secondary,{primaryProvider:primaryProvider.label,secondaryProvider:secondaryProvider.label});
+ const comparisonOptions={primaryProvider:primaryProvider.label,secondaryProvider:secondaryProvider.label};
+ let selected=primary,result=applyRouteConsensus(primary,secondary,comparisonOptions);
+ // Keep a bounded decision trace without returning unused route geometry,
+ // arbitrary provider messages, credentials or raw request data.
+ const codes=candidate=>(candidate.route?.criticalNotices||[]).map(n=>n.code).filter(Boolean).slice(0,12);
+ const evidence=(first,second,left,right,comparison)=>({
+  ranks:[first,second],status:comparison?.status||'ineligible',
+  primaryCodes:codes(left),secondaryCodes:codes(right),
+  flags:comparison?.flags||[],metrics:comparison?.metrics
+ });
+ const pairEvidence=[evidence(1,1,primary,secondary,result.crossCheck)];
+ const inspect=policy.environment==='preview'&&input?.previewDiagnostics===true;
+ let diagnostics;
+ if(result.crossCheck.status!=='aligned'&&primaryProvider.id==='here'&&secondaryProvider.id==='tomtom'){
+  // Preserve the existing preference for pairs using TomTom's first result.
+  const candidates=(first,others)=>[{rank:1,result:first},...others.slice(0,2).map(({rank,result})=>({rank,result:applyRouteIntegrityAudit(result)}))];
+  const here=candidates(primary,alternatives),tomtom=candidates(secondary,secondaryAlternatives);
+  if(inspect)diagnostics=candidateDiagnostics(here,tomtom);
+  pairs:for(const right of tomtom){
+   for(const left of here){
+    if(left.rank===1&&right.rank===1)continue;
+    if(!left.result.route?.guidanceEligible||!right.result.route?.guidanceEligible){
+     pairEvidence.push(evidence(left.rank,right.rank,left.result,right.result));
+     continue;
+    }
+    const compared=applyRouteConsensus(left.result,right.result,comparisonOptions);
+    pairEvidence.push(evidence(left.rank,right.rank,left.result,right.result,compared.crossCheck));
+    if(compared.crossCheck.status!=='aligned')continue;
+    selected=left.result;
+    secondary=right.result;
+    result=compared;
+    result.crossCheck.selectedPrimaryRank=left.rank;
+    result.crossCheck.selectedSecondaryRank=right.rank;
+    result.crossCheck.reasons.unshift('HERE candidate '+left.rank+' and TomTom candidate '+right.rank+' passed the independent cross-check.');
+    break pairs;
+   }
+  }
+ }
+ if(diagnostics)result.previewDiagnostics=diagnostics;
+ result.crossCheck.pairEvidence=pairEvidence;
  result.crossCheck.configuredProviders=providers.map(providerSummary);
- result.crossCheck.primaryIntegrity=primary.integrityAudit;
+ result.crossCheck.primaryIntegrity=selected.integrityAudit;
  result.crossCheck.secondaryIntegrity=secondary.integrityAudit;
  result.route={...(result.route||{}),crossCheck:result.crossCheck};
  return finalize(result,input,policy,now);

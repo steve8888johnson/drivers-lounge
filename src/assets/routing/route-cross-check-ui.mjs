@@ -1,6 +1,5 @@
 import'./route-packet-ui.mjs';
 import'./route-incident-ui.mjs';
-import'./routing-policy-ui.mjs';
 import'./guidance-event-bridge.mjs';
 
 const $=selector=>document.querySelector(selector);
@@ -18,8 +17,12 @@ export function crossCheckPresentation(crossCheck={}){
   if(Number.isFinite(Number(metrics.roadNameOverlapPct)))details.push(`named-road overlap ${rounded(metrics.roadNameOverlapPct)}%`);
   return{tone:'good',eyebrow:'INDEPENDENT ROUTE CHECK',title:'Professional providers aligned',body:`${providers.join(' and ')||'Two configured providers'} produced route candidates within the current safety thresholds${details.length?`: ${details.join(' · ')}`:'.'}`,badge:'Cross-checked'};
  }
- if(status==='review')return{tone:'bad',eyebrow:'INDEPENDENT ROUTE CHECK',title:'Provider disagreement requires parked review',body:String(crossCheck?.reasons?.[0]||'The professional route candidates differ enough that unattended guidance is blocked.'),badge:'Guidance locked'};
- if(status==='blocked')return{tone:'bad',eyebrow:'INDEPENDENT ROUTE CHECK',title:'Independent route verification failed',body:String(crossCheck?.reasons?.[0]||crossCheck?.secondaryError||'A provider returned a critical restriction, disagreement or unavailable verification result.'),badge:'Guidance locked'};
+ const differences=[];
+ if(Number.isFinite(metrics.distanceDeltaPct))differences.push('Distance difference '+rounded(metrics.distanceDeltaPct)+'%');
+ if(Number.isFinite(metrics.roadNameOverlapPct))differences.push('Named-road overlap '+rounded(metrics.roadNameOverlapPct)+'%');
+ const detail=differences.length?' '+differences.join('. ')+'.':'';
+ if(status==='review')return{tone:'bad',eyebrow:'INDEPENDENT ROUTE CHECK',title:'Provider disagreement requires parked review',body:String(crossCheck?.reasons?.[0]||'The professional route candidates differ enough that unattended guidance is blocked.'),bodyExtra:detail,badge:'Guidance locked'};
+ if(status==='blocked')return{tone:'bad',eyebrow:'INDEPENDENT ROUTE CHECK',title:'Independent route verification failed',body:String(crossCheck?.reasons?.[0]||crossCheck?.secondaryError||'A provider returned a critical restriction, disagreement or unavailable verification result.'),bodyExtra:detail,badge:'Guidance locked'};
  if(status==='single-provider')return{tone:'warning',eyebrow:'ROUTE VERIFICATION',title:'Single-provider route candidate',body:`${providers[0]||'The configured commercial engine'} produced this route, but an independent professional provider is not yet configured. Official restrictions and parked review still control.`,badge:'Not independently verified'};
  return{tone:'warning',eyebrow:'ROUTE VERIFICATION',title:'Cross-check status unavailable',body:'The app could not confirm an independent provider comparison for this route candidate.',badge:'Review required'};
 }
@@ -36,7 +39,7 @@ function ensureCard(){
 export function renderCrossCheck(crossCheck){
  const card=ensureCard();if(!card)return null;
  const view=crossCheckPresentation(crossCheck);card.className=`route-cross-check ${view.tone}`;card.hidden=false;
- $('#cross-check-eyebrow').textContent=view.eyebrow;$('#cross-check-title').textContent=view.title;$('#cross-check-body').textContent=view.body;
+ $('#cross-check-eyebrow').textContent=view.eyebrow;$('#cross-check-title').textContent=view.title;$('#cross-check-body').textContent=view.body+(view.bodyExtra||'');
  const badge=$('#cross-check-badge');badge.textContent=view.badge;badge.className=`status-chip ${view.tone==='good'?'good':view.tone==='bad'?'bad':'warning'}`;
  return view;
 }

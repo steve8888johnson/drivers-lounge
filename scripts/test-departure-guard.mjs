@@ -44,3 +44,9 @@ test('departure corridor expands only with measured GPS uncertainty',()=>{
  assert.equal(result.corridorMeters,150);
  assert.equal(result.ok,true);
 });
+
+test('missing, invalid and future GPS times cannot confirm departure',()=>{
+ for(const timestamp of [undefined,null,NaN,Infinity,Date.now()+30000]){
+  assert.equal(evaluateDeparturePosition({...position(41.14,-104.82),timestamp},route).code,'stalePosition');
+ }
+});
