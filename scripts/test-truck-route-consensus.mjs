@@ -166,9 +166,26 @@ test('diagnostics require an opt-in on preview and never bypass a restriction',a
   if(expected){
    assert.equal(response.previewDiagnostics.here[0].issues[0].code,'violatedAvoidUTurns');
    assert.equal(response.previewDiagnostics.tomtom[0].rank,1);
+   assert.deepEqual(response.previewDiagnostics.approaches[0].ranks,[1,1]);
+   assert.doesNotMatch(JSON.stringify(response.previewDiagnostics.approaches),/location|coordinate|latitude|longitude/);
    assert.doesNotMatch(JSON.stringify(response.previewDiagnostics),/instruction|geometry|secret|Depart/);
   }
  }
+});
+
+test('approach diagnostics measure road segments independently of vertex density and stay local to each stop',async()=>{
+ const {approachGaps}=await import('../src/assets/routing/candidate-diagnostics.mjs');
+ const a=Array.from({length:121},(_,i)=>[40+i*.001,-80]);
+ const sparse=a.filter((_,i)=>i%10===0);
+ assert.deepEqual(approachGaps(a,sparse),{origin:{samples:42,maxMeters:0},destination:{samples:42,maxMeters:0}});
+ const b=a.map(([lat,lon],i)=>[lat,i>108&&i<120?lon+.005:lon]);
+ const result=approachGaps(a,b);
+ assert.equal(result.origin.maxMeters,0);
+ assert.ok(result.destination.maxMeters>400&&result.destination.maxMeters<450);
+ assert.deepEqual(result,approachGaps(b,a));
+ assert.deepEqual(approachGaps([],b),{origin:null,destination:null});
+ assert.equal(approachGaps(a,[null,a[0]]).origin,null);
+ assert.equal(approachGaps(a,[a[0],a[0]]).origin,null);
 });
 
 test('preview checks late alternatives without trusting client limits or skipping either route audit',async()=>{

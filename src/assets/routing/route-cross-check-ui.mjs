@@ -7,6 +7,30 @@ const $=selector=>document.querySelector(selector);
 const rounded=value=>Number.isFinite(Number(value))?Math.round(Number(value)*10)/10:null;
 const providerNames=crossCheck=>Array.isArray(crossCheck?.providers)?crossCheck.providers.filter(Boolean):[];
 
+// Summarize only the alternatives actually checked. One provider route
+// can appear in many pairs, so do not count pairs as independent reports.
+export function lockedPairSummary(pairs){
+ if(!Array.isArray(pairs)||!pairs.length||!pairs.every(p=>['ineligible','blocked','review'].includes(p?.status)))return null;
+ const counts={excluded:0,path:0,travel:0,names:0,other:0};
+ for(const p of pairs){
+  const flags=Array.isArray(p.flags)?p.flags:[];
+  if(p.status==='ineligible'||p.primaryCodes?.length||p.secondaryCodes?.length||flags.includes('primaryBlocked')||flags.includes('secondaryBlocked'))counts.excluded++;
+  else if(flags.includes('geometry')||flags.includes('accessPoints'))counts.path++;
+  else if(flags.includes('distance')||flags.includes('time'))counts.travel++;
+  else if(p.status==='review'&&flags.length===1&&flags[0]==='roadNames')counts.names++;
+  else counts.other++;
+ }
+ return counts;
+}
+
+function reviewHint(counts,total){
+ if(counts.excluded===total)return 'Every pair includes a restricted or ineligible route. Verify the truck entrances and vehicle restrictions before retrying.';
+ if(counts.names)return counts.names+(counts.names===1?' pair failed':' pairs failed')+' only the road-name check. Verify the approaches, ramps and truck bypasses.';
+ if(counts.path+counts.excluded===total&&counts.path)return 'Every remaining pair disagrees on the path or access points. Confirm the truck entrances and permitted corridor.';
+ if(!counts.other&&counts.travel)return 'Even after excluding restricted routes and conflicting paths, travel times or distances disagree. Verify the departure time and truck profile.';
+ return '';
+}
+
 export function crossCheckPresentation(crossCheck={}){
  const status=String(crossCheck?.status||'unknown');
  const providers=providerNames(crossCheck),metrics=crossCheck?.metrics||{};
@@ -23,8 +47,11 @@ export function crossCheckPresentation(crossCheck={}){
  if(Number.isFinite(metrics.durationDeltaPct))differences.push('Time difference '+rounded(metrics.durationDeltaPct)+'%');
  if(Number.isFinite(metrics.maxSeparationMeters))differences.push('Largest sampled gap '+Math.round(metrics.maxSeparationMeters).toLocaleString()+' m');
  const pairs=crossCheck?.pairEvidence;
- if(Array.isArray(pairs)&&pairs.length>1&&pairs.every(p=>['blocked','review','ineligible'].includes(p?.status))){
+ const counts=lockedPairSummary(pairs);
+ if(counts&&pairs.length>1){
   differences.push('None of '+pairs.length+' route pairs passed');
+  const hint=reviewHint(counts,pairs.length);
+  if(hint)differences.push(hint.slice(0,-1));
  }
  const detail=differences.length?' '+differences.join('. ')+'.':'';
  if(status==='review')return{tone:'bad',eyebrow:'INDEPENDENT ROUTE CHECK',title:'Provider disagreement requires parked review',body:String(crossCheck?.reasons?.[0]||'The professional route candidates differ enough that unattended guidance is blocked.'),bodyExtra:detail,badge:'Guidance locked'};

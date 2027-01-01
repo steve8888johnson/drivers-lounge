@@ -61,7 +61,54 @@ function furthest(source,target){
 }
 export function candidateDiagnostics(here,tomtom){
  const a=here[0].result.route,b=tomtom[0].result.route;
- return{here:here.map(c=>summarize(c)),tomtom:tomtom.map(c=>summarize(c)),firstPairGaps:[furthest(a,b),furthest(b,a)]};
+ return{here:here.map(c=>summarize(c)),tomtom:tomtom.map(c=>summarize(c)),firstPairGaps:[furthest(a,b),furthest(b,a)],approaches:[]};
+}
+
+// Compare the first and last two kilometres separately. A long, shared
+// highway can dominate the full-trip samples and hide a different exit.
+// Only report aggregate gaps on the preview. Never award route eligibility.
+function approach(path,reverse){
+ if(!Array.isArray(path)||path.length<2)return null;
+ const at=i=>path[reverse?path.length-1-i:i];
+ const points=[at(0)],samples=[at(0)];
+ let length=0,next=100;
+ // Include extra target geometry to avoid an artificial cutoff when one
+ // provider takes a longer approach. Sample at equal distances along it.
+ for(let i=1;i<path.length&&length<3000;i++){
+  const a=at(i-1),b=at(i);
+  if(!point(a)||!point(b))return null;
+  const gap=distanceMeters(a,b);
+  if(!Number.isFinite(gap)||Math.abs(a[1]-b[1])>180)return null;
+  if(!gap)continue;
+  while(next<=2000&&next<=length+gap){
+   const t=(next-length)/gap;
+   samples.push([a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t]);
+   next+=100;
+  }
+  points.push(b);
+  length+=gap;
+ }
+ return samples.length>1?{points,samples}:null;
+}
+function projectedGap(p,path){
+ const scale=Math.cos(p[0]*Math.PI/180);
+ let best=Infinity;
+ for(let j=1;j<path.length;j++){
+  const a=path[j-1],b=path[j];
+  const x=(a[1]-p[1])*scale,y=a[0]-p[0],dx=(b[1]-a[1])*scale,dy=b[0]-a[0];
+  const f=Math.max(0,Math.min(1,-(x*dx+y*dy)/(dx*dx+dy*dy||1)));
+  best=Math.min(best,(x+dx*f)**2+(y+dy*f)**2);
+ }
+ return Math.sqrt(best)*111195;
+}
+export function approachGaps(left,right){
+ const compare=reverse=>{
+  const a=approach(left,reverse),b=approach(right,reverse);
+  if(!a||!b)return null;
+  const gaps=[...a.samples.map(p=>projectedGap(p,b.points)),...b.samples.map(p=>projectedGap(p,a.points))];
+  return{samples:gaps.length,maxMeters:Math.round(Math.max(...gaps))};
+ };
+ return{origin:compare(false),destination:compare(true)};
 }
 
 // A parked-review hint about the displayed pair only. Use straight-line

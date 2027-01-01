@@ -1,4 +1,4 @@
-import{accessReview,candidateDiagnostics}from'../src/assets/routing/candidate-diagnostics.mjs';
+import{accessReview,approachGaps,candidateDiagnostics}from'../src/assets/routing/candidate-diagnostics.mjs';
 import{alternateLimit,calculateTruckRoute,providerSequenceFromOptions}from'./truck-route.mjs';
 import{applyRouteConsensus}from'../src/assets/routing/route-consensus.mjs';
 import{applyRouteIntegrityAudit}from'../src/assets/routing/route-integrity.mjs';
@@ -72,7 +72,10 @@ export async function calculateConsensusTruckRoute(input,{calculator=calculateTr
     .filter(({rank})=>Number.isInteger(rank)&&rank>1&&rank<=limit+1).map(({rank,result})=>({rank,result:applyRouteIntegrityAudit(result)}))];
   };
   const here=candidates(primary,alternatives,'here'),tomtom=candidates(secondary,secondaryAlternatives,'tomtom');
-  if(inspect)diagnostics=candidateDiagnostics(here,tomtom);
+  if(inspect){
+   diagnostics=candidateDiagnostics(here,tomtom);
+   diagnostics.approaches.push({ranks:[1,1],...approachGaps(primary.route.geometry,secondary.route.geometry)});
+  }
   pairs:for(const right of tomtom){
    for(const left of here){
     if(left.rank===1&&right.rank===1)continue;
@@ -81,6 +84,9 @@ export async function calculateConsensusTruckRoute(input,{calculator=calculateTr
      continue;
     }
     const compared=applyRouteConsensus(left.result,right.result,comparisonOptions);
+    if(diagnostics&&compared.crossCheck.flags.length===1&&compared.crossCheck.flags[0]==='roadNames'){
+     diagnostics.approaches.push({ranks:[left.rank,right.rank],...approachGaps(left.result.route.geometry,right.result.route.geometry)});
+    }
     pairEvidence.push(evidence(left.rank,right.rank,left.result,right.result,compared.crossCheck));
     if(compared.crossCheck.status!=='aligned')continue;
     selected=left.result;

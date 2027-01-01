@@ -1,6 +1,6 @@
 import test from'node:test';
 import assert from'node:assert/strict';
-import{crossCheckPresentation}from'../src/assets/routing/route-cross-check-ui.mjs';
+import{crossCheckPresentation,lockedPairSummary}from'../src/assets/routing/route-cross-check-ui.mjs';
 import{dispatchRouteResponse}from'../src/assets/routing/route-stop-adapter.mjs';
 
 test('single-provider routes are labeled unverified without inventing confidence',()=>{
@@ -49,4 +49,24 @@ test('locked review distinguishes first-pair measures from the total comparisons
  assert.match(view.bodyExtra,/700 m/);
  assert.match(view.bodyExtra,/None of 3 route pairs passed/);
  assert.equal(view.badge,'Guidance locked');
+});
+
+test('parked review separates a route veto, conflicting paths, travel and road names without double counting',()=>{
+ const pairEvidence=[
+  {status:'blocked',primaryCodes:['violatedAvoidUTurns'],flags:['time','roadNames']},
+  {status:'ineligible'},
+  {status:'blocked',flags:['geometry','distance','roadNames']},
+  {status:'review',flags:['time','roadNames']},
+  {status:'review',flags:['roadNames']}
+ ];
+ assert.deepEqual(lockedPairSummary(pairEvidence),{excluded:2,path:1,travel:1,names:1,other:0});
+ const display=rows=>crossCheckPresentation({status:'blocked',pairEvidence:rows}).bodyExtra;
+ assert.match(display(pairEvidence),/1 pair failed only the road-name check/);
+ assert.match(display(pairEvidence.slice(0,2)),/Every pair includes a restricted or ineligible route/);
+ assert.match(display(pairEvidence.slice(0,3)),/disagrees on the path/);
+ assert.match(display(pairEvidence.slice(0,4)),/travel times or distances disagree/);
+ assert.equal(lockedPairSummary([...pairEvidence,{status:'aligned'}]),null);
+ assert.equal(lockedPairSummary([null]),null);
+ assert.equal(lockedPairSummary([]),null);
+ assert.doesNotMatch(display([{status:'blocked',flags:['roadNames']},{status:'ineligible'}]),/only the road-name/);
 });
