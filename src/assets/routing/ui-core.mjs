@@ -73,6 +73,16 @@ function stopHint(labels){
  return '';
 }
 
+export function modeGapSummary(coverage){
+ if(!coverage?.complete||coverage.confirmed!==false||!(coverage.nonTruck>0)||!Array.isArray(coverage.zones))return '';
+ const labels=[];
+ if(coverage.zones.includes('origin'))labels.push('near pickup');
+ if(coverage.zones.includes('middle'))labels.push('along the corridor');
+ if(coverage.zones.includes('destination'))labels.push('near delivery');
+ if(!labels.length)return '';
+ const place=labels.length===3?labels.slice(0,2).join(', ')+' and '+labels[2]:labels.join(' and ');
+ return 'TomTom reports a gap in truck routing '+place+'.';
+}
 export function reviewPresentation(route){
  const verified=hasIndependentlyVerifiedGuidance(route);
  const codes=new Set([...(route?.notices||[]),...(route?.criticalNotices||[])].map(n=>n?.code));
@@ -81,9 +91,9 @@ export function reviewPresentation(route){
  let message='Guidance locked. The dashed line is for parked review only. Check the notices before recalculating.';
  const access=route?.crossCheck?.accessReview;
  const restriction=stopHint(access?.restrictions),turn=stopHint(access?.uTurns);
- if(codes.has('truckModeUnconfirmed')||codes.has('nonTruckSection')){
-  message='Guidance locked. Truck routing was not confirmed over the whole trip. Recalculate while parked and check any additional restrictions.';
- }else if(codes.has('florida95TruckRestriction')){
+ const gap=modeGapSummary(route?.crossCheck?.secondary?.truckCoverage)||modeGapSummary(route?.truckCoverage);
+ const missingMode=codes.has('truckModeUnconfirmed')||codes.has('nonTruckSection');
+ if(codes.has('florida95TruckRestriction')){
   message='Guidance locked. A candidate uses South Florida 95 Express lanes. Confirm a route that permits this truck.';
  }else if(codes.has('pulaskiTruckRestriction')){
   message='Guidance locked. A candidate uses the Pulaski Skyway. Confirm a permitted truck crossing and review any NYC trailer restrictions.';
@@ -93,6 +103,8 @@ export function reviewPresentation(route){
   message='Guidance locked. White House access is restricted. Confirm the authorized delivery location and access instructions with the receiving office.';
  }else if(codes.has('nycTrailerAccessUnverified')){
   message='Guidance locked. Confirm local access for this trailer length with NYC DOT. Check the truck route, any permit or exception, and all road warnings.';
+ }else if(missingMode){
+  message='Guidance locked. Check truck access and any additional restrictions while parked.';
  }else if(codes.has('violatedVehicleRestriction')||codes.has('violatedBlockedRoad')||codes.has('officialCommercialRoadProhibition')){
   message=restriction?'Guidance locked. A restriction was flagged near '+restriction+'. Confirm commercial access with the road authority before recalculating.':
    'Guidance locked. A restriction or closure was flagged. Check the restriction with the road authority before recalculating.';
@@ -115,6 +127,7 @@ export function reviewPresentation(route){
  }else if(route?.guidanceEligible===true&&route.crossCheck?.status==='aligned'&&!currentVerification(route)){
   message='Guidance locked. Route verification is missing, expired or does not match. Recalculate while parked.';
  }
+ if(missingMode)message+=' '+(gap||'Truck routing was not confirmed over the whole trip.');
  return verified?
   {line:{color:'#20c67a'},badge:'good',heading:'Review before movement',message:'',showSteps:true}:
   {line:{color:'#d97706',dashArray:'12 10'},badge:'bad',heading:'Guidance locked',message,showSteps:false};

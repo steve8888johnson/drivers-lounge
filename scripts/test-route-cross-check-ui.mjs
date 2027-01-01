@@ -130,3 +130,18 @@ test('dispatch request uses only the displayed stops and separates law, gate and
  assert.equal(turns.match(/avoiding U-turns/g).length,2);
  assert.match(dispatchRequest(check,{route:{profile:{hazmatCategories:['flammable']}}}),/tunnel restrictions/);
 });
+
+test('a non-truck section keeps named restrictions and identifies the correct gate for dispatch',async()=>{
+ const {dispatchRequest}=await import('../src/assets/routing/route-cross-check-ui.mjs');
+ const {reviewPresentation,modeGapSummary}=await import('../src/assets/routing/ui-core.mjs');
+ const truckCoverage={complete:true,confirmed:false,nonTruck:1,zones:['destination']};
+ const crossCheck={status:'blocked',secondary:{truckCoverage,criticalNoticeCodes:['nonTruckSection','pulaskiTruckRestriction']}};
+ const view=reviewPresentation({crossCheck});
+ assert.equal(view.showSteps,false);
+ assert.match(view.message,/Pulaski Skyway.*near delivery/);
+ assert.match(dispatchRequest(crossCheck),/near delivery.*\n.*Pulaski.*\n.*destination truck gate/);
+ assert.doesNotMatch(dispatchRequest(crossCheck),/origin truck gate/);
+ assert.equal(modeGapSummary({...truckCoverage,complete:false}),'');
+ assert.equal(modeGapSummary({...truckCoverage,zones:['private input']}),'');
+ assert.match(modeGapSummary({...truckCoverage,zones:['origin','destination']}),/near pickup and near delivery/);
+});

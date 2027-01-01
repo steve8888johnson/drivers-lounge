@@ -1,3 +1,4 @@
+import{modeGapSummary}from'./ui-core.mjs';
 import'./route-packet-ui.mjs';
 import'./route-incident-ui.mjs';
 import'./guidance-event-bridge.mjs';
@@ -116,9 +117,11 @@ export function dispatchRequest(check={},payload={}){
  const sides=['origin','destination'];
  const roles=code=>sides.filter(s=>notices.some(n=>n.code===code&&n.stopRoles?.includes(s)));
  const common=check.persistentGaps;
+ const coverage=check.secondary?.truckCoverage||route.truckCoverage;
+ const gapNote=modeGapSummary(coverage);
  const affected=sides.filter(s=>{
   const gap=check.approachGaps?.[s];
-  return check.addressHolds?.[s]||common?.[s]>500||(gap?.samples===42&&gap.maxMeters>500)||
+  return (gapNote&&coverage.zones.includes(s))||check.addressHolds?.[s]||common?.[s]>500||(gap?.samples===42&&gap.maxMeters>500)||
    check.accessReview?.uTurns?.includes(s)||check.accessReview?.restrictions?.includes(s)||
    roles('nycTrailerAccessUnverified').includes(s)||roles('whiteHouseAccessUnverified').includes(s);
  });
@@ -130,6 +133,7 @@ export function dispatchRequest(check={},payload={}){
  if(Number.isFinite(profile.trailerLengthFt)&&profile.trailerLengthFt>0)specs.push(profile.trailerLengthFt+' ft trailer');
  if(Number.isFinite(profile.grossWeightLb)&&profile.grossWeightLb>0)specs.push(profile.grossWeightLb.toLocaleString('en-US')+' lb gross');
  if(specs.length)lines.push('Truck profile — '+specs.join(', ')+'.');
+ if(gapNote)lines.push(gapNote);
  if(codes.has('florida95TruckRestriction'))lines.push('Confirm an eligible truck corridor outside the South Florida 95 Express lanes.');
  if(codes.has('pulaskiTruckRestriction'))lines.push('Confirm a truck crossing that avoids the Pulaski Skyway.');
  if(codes.has('carpoolEligibilityUnverified'))lines.push('Verify a route without carpool-only lanes.');
@@ -146,8 +150,8 @@ export function dispatchRequest(check={},payload={}){
  }
  if(!affected.length)lines.push('Confirm both truck gate pins and the permitted approaches.');
  if(profile.hazmatCategories?.length)lines.push('Confirm the authorized hazmat corridor and tunnel restrictions for the actual load with the carrier safety team.');
- else if(common?.middle>5000||check.flags?.includes('corridor')||check.pairEvidence?.some(p=>p.flags?.includes('corridor')))
-  lines.push('Confirm the permitted truck corridor, including the required highway and interchanges. The providers disagree mid-trip.');
+ else if((gapNote&&coverage.zones.includes('middle'))||common?.middle>5000||check.flags?.includes('corridor')||check.pairEvidence?.some(p=>p.flags?.includes('corridor')))
+  lines.push('Confirm the permitted truck corridor, including the required highway and interchanges.');
  else if(!affected.length||check.flags?.includes('geometry'))lines.push('Verify the truck corridor and applicable road restrictions.');
  return lines.join('\n');
 }

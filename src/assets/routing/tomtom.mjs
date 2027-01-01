@@ -65,7 +65,8 @@ const notice=(code,title,severity='info')=>({code,title,severity});
 // The request mode alone does not establish the mode used for each leg.
 // https://developer.tomtom.com/routing-api/documentation/tomtom-maps/calculate-route
 // The two endpoint indices enclose edges. Adjacent sections share a point.
-function truckCoverage(sections,lastIndex,settings){
+function truckCoverage(sections,geometry,settings){
+ const lastIndex=geometry.length-1;
  const types=name=>sections.filter(s=>String(s?.sectionType||'').toUpperCase()===name);
  const modes=types('TRAVEL_MODE');
  const nonTruck=modes.filter(s=>String(s.travelMode||'').toLowerCase()!=='truck').length;
@@ -77,7 +78,31 @@ function truckCoverage(sections,lastIndex,settings){
  }
  const modeConflict=Array.isArray(settings)&&settings.some(s=>s?.key==='travelMode'&&String(s.value).toLowerCase()!=='truck');
  const complete=!invalid&&end===lastIndex;
+ // Localize the hold along the polyline. Straight-line distance would
+ // mislabel a later loop past the origin as a departure restriction.
+ // Never return a rejected candidate's path, index or directions.
+ const gaps=[],zones=new Set();
+ if(complete&&nonTruck){
+  const chain=[0];
+  for(let i=1;i<geometry.length;i++)chain.push(chain[i-1]+distanceMeters(geometry[i-1],geometry[i]));
+  const total=chain[lastIndex];
+  if(Number.isFinite(total)&&total>0){
+   for(const section of modes){
+    if(String(section.travelMode||'').toLowerCase()==='truck')continue;
+    const start=chain[section.startPointIndex],finish=chain[section.endPointIndex];
+    if(start<2000)zones.add('origin');
+    if(finish>2000&&start<total-2000&&total>4000)zones.add('middle');
+    if(total-finish<2000)zones.add('destination');
+    if(gaps.length<8)gaps.push({
+     fromStartMeters:Math.round(start),fromEndMeters:Math.round(total-finish),
+     lengthMeters:Math.round(finish-start),
+     touchesStart:section.startPointIndex===0,touchesEnd:section.endPointIndex===lastIndex
+    });
+   }
+  }
+ }
  return {sections:modes.length,nonTruck,complete,modeConflict,carpool,
+  ...(gaps.length?{zones:[...zones],gaps}:{}),
   confirmed:complete&&!nonTruck&&!modeConflict};
 }
 
@@ -115,7 +140,7 @@ export function normalizeTomTomRoute(payload,profileInput={},index=0){
   });
  }
  const notices=[];
- const coverage=truckCoverage(route.sections||[],geometry.length-1,payload.report?.effectiveSettings);
+ const coverage=truckCoverage(route.sections||[],geometry,payload.report?.effectiveSettings);
  if(!coverage.complete||coverage.modeConflict)notices.push(notice('truckModeUnconfirmed',
   'TomTom could not confirm truck routing over the full path. Recalculate while parked.','critical'));
  if(coverage.carpool)notices.push(notice('carpoolEligibilityUnverified',

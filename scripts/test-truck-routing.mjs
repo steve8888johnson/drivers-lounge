@@ -220,3 +220,27 @@ test('TomTom requires contiguous truck mode coverage for every alternative',()=>
  assert.equal(hov.truckCoverage.carpool,1);
  assert.ok(hov.criticalNotices.some(n=>n.code==='carpoolEligibilityUnverified'));
 });
+
+test('missing truck mode is localized along the path without exposing alternative coordinates',()=>{
+ const evaluate=(from,to)=>{
+  const payload=structuredClone(tomtomPayload),route=payload.routes[0];
+  // The fourth point loops close to the start. The corresponding road is
+  // several kilometres into the trip and must retain the corridor label.
+  route.legs[0].points=[0,.001,.03,.001,.06,.099,.10].map(lon=>({latitude:40,longitude:-80+lon}));
+  route.sections=[[0,from,'truck'],[from,to,'other'],[to,6,'truck']].filter(([a,b])=>b>a)
+   .map(([startPointIndex,endPointIndex,travelMode])=>({sectionType:'TRAVEL_MODE',startPointIndex,endPointIndex,travelMode}));
+  const out=normalizeTomTomRoute(payload,profile);
+  assert.equal(out.guidanceEligible,false);
+  assert.doesNotMatch(JSON.stringify(out.truckCoverage),/latitude|longitude|pointIndex|geometry/i);
+  return out.truckCoverage;
+ };
+ const start=evaluate(0,1),finish=evaluate(5,6);
+ assert.deepEqual(start.zones,['origin']);
+ assert.deepEqual(finish.zones,['destination']);
+ assert.deepEqual(evaluate(2,3).zones,['middle']);
+ assert.deepEqual(evaluate(0,6).zones,['origin','middle','destination']);
+ assert.ok(start.gaps[0].lengthMeters>80&&start.gaps[0].lengthMeters<90);
+ assert.equal(start.gaps[0].touchesStart,true);
+ assert.equal(finish.gaps[0].touchesEnd,true);
+ assert.equal(finish.gaps[0].fromEndMeters,0);
+});
