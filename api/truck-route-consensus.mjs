@@ -102,6 +102,13 @@ export async function calculateConsensusTruckRoute(input,{calculator=calculateTr
  if(result.crossCheck.status!=='aligned'){
   const hint=accessReview(primary,secondary);
   if(hint)result.crossCheck.accessReview=hint;
+  // A small difference between stop coordinates can hide an entirely
+  // different approach. Only report the two displayed routes, after all
+  // alignment decisions. No discarded candidate coordinates leave here.
+  if(result.crossCheck.flags?.some(flag=>['geometry','distance','time','roadNames','accessPoints'].includes(flag))){
+   const first=diagnostics?.approaches?.[0]||approachGaps(primary.route.geometry,secondary.route.geometry);
+   result.crossCheck.approachGaps={origin:first.origin,destination:first.destination};
+  }
  }
  if(diagnostics)result.previewDiagnostics=diagnostics;
  result.crossCheck.pairEvidence=pairEvidence;

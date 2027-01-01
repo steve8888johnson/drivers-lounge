@@ -70,3 +70,15 @@ test('parked review separates a route veto, conflicting paths, travel and road n
  assert.equal(lockedPairSummary([]),null);
  assert.doesNotMatch(display([{status:'blocked',flags:['roadNames']},{status:'ineligible'}]),/only the road-name/);
 });
+
+test('show complete approach samples only on locked comparisons without exposing coordinates or implying access',()=>{
+ const approachGaps={origin:{samples:42,maxMeters:7},destination:{samples:42,maxMeters:735}};
+ const show=()=>crossCheckPresentation({status:'review',approachGaps});
+ assert.match(show().bodyExtra,/departure 7 m/);
+ assert.match(show().bodyExtra,/arrival 735 m/);
+ assert.equal(show().badge,'Guidance locked');
+ assert.equal(crossCheckPresentation({status:'aligned',approachGaps}).bodyExtra,undefined);
+ approachGaps.origin.samples=17;
+ approachGaps.destination.maxMeters=NaN;
+ assert.equal(show().bodyExtra,'');
+});

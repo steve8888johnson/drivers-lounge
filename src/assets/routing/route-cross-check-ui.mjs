@@ -46,6 +46,12 @@ export function crossCheckPresentation(crossCheck={}){
  if(Number.isFinite(metrics.roadNameOverlapPct))differences.push('Named-road overlap '+rounded(metrics.roadNameOverlapPct)+'%');
  if(Number.isFinite(metrics.durationDeltaPct))differences.push('Time difference '+rounded(metrics.durationDeltaPct)+'%');
  if(Number.isFinite(metrics.maxSeparationMeters))differences.push('Largest sampled gap '+Math.round(metrics.maxSeparationMeters).toLocaleString()+' m');
+ const gaps=crossCheck.approachGaps;
+ for(const [key,phrase] of [['origin','departure'],['destination','arrival']]){
+  const gap=gaps?.[key];
+  if(!Number.isInteger(gap?.maxMeters)||gap.maxMeters<0||gap.samples!==42)continue;
+  differences.push('Largest sampled gap within 2 km of '+phrase+' '+gap.maxMeters.toLocaleString()+' m');
+ }
  const pairs=crossCheck?.pairEvidence;
  const counts=lockedPairSummary(pairs);
  if(counts&&pairs.length>1){

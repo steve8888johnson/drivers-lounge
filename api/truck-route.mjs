@@ -5,6 +5,13 @@ import{applyResolvedStopAudit}from'../src/assets/routing/stop-quality.mjs';
 import{selectHereRoutingCredential}from'../src/assets/routing/provider-readiness.mjs';
 
 const send=(res,status,body)=>{res.setHeader('Cache-Control','private, no-store');res.setHeader('Content-Type','application/json');res.statusCode=status;res.end(JSON.stringify(body));};
+// Positive evidence only. Do not assign NYC jurisdiction from a metro
+// bounding box that also covers parts of New Jersey and Long Island.
+function cityEvidence(address){
+ const state=address?.stateCode||address?.countrySubdivision;
+ const county=address?.county||address?.countrySecondarySubdivision;
+ return /^(ny|new york)$/i.test(state)&&/^(bronx|kings|new york|queens|richmond)( county)?$/i.test(county)?{nycCounty:true}:{};
+}
 const validCoordinate=value=>(typeof value==='number'||(typeof value==='string'&&value.trim()!==''))&&Number.isFinite(Number(value))&&Math.abs(Number(value))<=180;
 const envKey=(env,name)=>String(env[name]||'').trim();
 const providerLabel=id=>id==='tomtom'?'TomTom Routing API v1':'HERE Routing API v8';
@@ -49,7 +56,7 @@ async function resolveHereStop(query,provider,fetcher){
  const payload=await response.json(),item=payload?.items?.[0],position=item?.access?.[0]||item?.position;
  if(!position||!validCoordinate(position.lat)||!validCoordinate(position.lng))throw providerError(`Could not locate ${query}. Add a full address, city and state, or set the map pin.`,{statusCode:422,retryable:false,provider:provider.label});
  const confidence=Number(item?.scoring?.queryScore??item?.scoring?.fieldScore?.city??1);
- return{lat:Number(position.lat),lng:Number(position.lng),label:String(item.title||item.address?.label||query).slice(0,220),resultType:String(item.resultType||'address'),confidence:Number.isFinite(confidence)?confidence:1,id:String(item.id||'')};
+ return{...cityEvidence(item.address),lat:Number(position.lat),lng:Number(position.lng),label:String(item.title||item.address?.label||query).slice(0,220),resultType:String(item.resultType||'address'),confidence:Number.isFinite(confidence)?confidence:1,id:String(item.id||'')};
 }
 
 async function resolveTomTomStop(query,provider,fetcher){
@@ -60,7 +67,7 @@ async function resolveTomTomStop(query,provider,fetcher){
  const payload=await response.json(),item=payload?.results?.[0],position=item?.entryPoints?.[0]?.position||item?.position;
  if(!position||!validCoordinate(position.lat)||!validCoordinate(position.lon))throw providerError(`Could not locate ${query}. Add a full address, city and state, or set the map pin.`,{statusCode:422,retryable:false,provider:provider.label});
  const confidence=Number(item?.matchConfidence?.score??1);
- return{lat:Number(position.lat),lng:Number(position.lon),label:String(item.address?.freeformAddress||query).slice(0,220),resultType:String(item.type||'address'),confidence:Number.isFinite(confidence)?confidence:1,id:String(item.id||'')};
+ return{...cityEvidence(item.address),lat:Number(position.lat),lng:Number(position.lon),label:String(item.address?.freeformAddress||query).slice(0,220),resultType:String(item.type||'address'),confidence:Number.isFinite(confidence)?confidence:1,id:String(item.id||'')};
 }
 
 export async function resolveTruckStop(stop,providerOrKey,fetcher=fetch){
@@ -141,7 +148,7 @@ async function calculateWithProvider(input,validation,selected,fetcher,{includeH
   const vehicle=toTomTomVehicleParams(validation.profile),url=buildTomTomRouteURL({origin,destination,profile:validation.profile,departureTime:input?.departureTime},selected.key);
   if(includeTomTomAlternatives)url.searchParams.set('maxAlternatives',String(limit));
   const payload=await requestJson(url,selected,fetcher);
-  const candidate=index=>applyCommercialRouteAudit(normalizeTomTomRoute(payload,validation.profile,index),validation.profile);
+  const candidate=index=>applyCommercialRouteAudit(normalizeTomTomRoute(payload,validation.profile,index),validation.profile,{origin,destination});
   const result={route:candidate(0),origin,destination,profileWarnings:[...validation.warnings,...vehicle.warnings]};
   if(!includeTomTomAlternatives)return result;
   const alternatives=[];
@@ -153,7 +160,7 @@ async function calculateWithProvider(input,validation,selected,fetcher,{includeH
  const url=buildHereRouteURL({origin,destination,profile:validation.profile,departureTime:input?.departureTime},selected.key);
  if(includeHereAlternatives)url.searchParams.set('alternatives',String(limit));
  const payload=await requestJson(url,selected,fetcher);
- const candidate=index=>applyCommercialRouteAudit(normalizeHereRoute(payload,validation.profile,index),validation.profile);
+ const candidate=index=>applyCommercialRouteAudit(normalizeHereRoute(payload,validation.profile,index),validation.profile,{origin,destination});
  const result={route:candidate(0),origin,destination,profileWarnings:validation.warnings};
  if(includeHereAlternatives){
   const alternatives=[];

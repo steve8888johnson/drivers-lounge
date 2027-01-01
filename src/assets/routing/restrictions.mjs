@@ -1,9 +1,10 @@
-const AUDIT_VERSION='2027-01-01.1';
+const AUDIT_VERSION='2027-01-01.2';
 const NYC_BOUNDS={south:40.48,west:-74.30,north:40.95,east:-73.65};
 const BOSTON_BOUNDS={south:42.24,west:-71.24,north:42.45,east:-70.95};
 const BALTIMORE_BOUNDS={south:39.14,west:-76.82,north:39.42,east:-76.42};
 
 const SOURCES=Object.freeze({
+  nycSize:{agency:'New York City Department of Transportation',title:'Size and Weight Restrictions',url:'https://www.nyc.gov/html/dot/html/motorist/sizewt.shtml',verified:'2027-01-01'},
   nyc:{agency:'New York City Department of Transportation',title:'Parkway Truck Restrictions',url:'https://www.nyc.gov/html/dot/html/motorist/parkway-restrictions.shtml',verified:'2026-10-18'},
   boston:{agency:'Massachusetts Department of Conservation and Recreation',title:'Storrowing public-awareness guidance',url:'https://www.mass.gov/news/dcr-launches-annual-storrowing-public-awareness-campaign-ahead-of-move-in-day-in-greater-boston',verified:'2026-10-18'},
   baltimore:{agency:'Maryland Transportation Authority',title:'Harbor Crossings hazardous-material and vehicle restrictions',url:'https://mdta.maryland.gov/HarborCrossings',verified:'2026-10-18'},
@@ -67,7 +68,15 @@ function uniqueMatches(matches){
   const seen=new Set();return matches.filter(match=>{const key=`${match.code}|${match.road}`;if(seen.has(key))return false;seen.add(key);return true;});
 }
 
-export function auditCommercialRoute(route,profile={}){
+// The local-stop check does not determine eligibility for a through
+// movement or a designated airport exception. A label may add a review
+// requirement, but it can never certify access or cancel a restriction.
+function identifiedCityStop(stop){
+ if(!pointInBounds([stop?.lat,stop?.lng],NYC_BOUNDS))return false;
+ if(stop?.nycCounty===true)return true;
+ return /(?:^|,\s*)(?:the bronx|bronx|queens|manhattan|brooklyn|staten island|new york(?: city)?|jamaica|maspeth),?\s+(?:ny|new york)\b/i.test(String(stop?.label||''));
+}
+export function auditCommercialRoute(route,profile={},stops={}){
   const inNYC=routeEnters(route,NYC_BOUNDS),inBoston=routeEnters(route,BOSTON_BOUNDS),inBaltimore=routeEnters(route,BALTIMORE_BOUNDS);
   const coverageRegionSources=[];if(inNYC)coverageRegionSources.push('nyc');if(inBoston)coverageRegionSources.push('boston');if(inBaltimore)coverageRegionSources.push('baltimore');
   const matches=[];
@@ -87,6 +96,9 @@ export function auditCommercialRoute(route,profile={}){
       for(let index=before;index<matches.length;index++)matches[index].geometryIndex=step.geometryIndex;
     }
   }
+  if(positive(profile.trailerLengthFt)>=53&&(identifiedCityStop(stops.origin)||identifiedCityStop(stops.destination))){
+    matches.push(criticalNotice('nycTrailerAccessUnverified','A New York City stop needs route-specific review for this trailer length. Confirm the designated corridor, local access and any applicable exception or permit with NYC DOT.','nycSize',''));
+  }
   const unique=uniqueMatches(matches),coverage=namedRoadCoverage(route),notices=[...unique];
   if(coverageRegionSources.length&&coverage<0.5)notices.push(criticalNotice('independentAuditCoverageInsufficient',`Only ${Math.round(coverage*100)}% of the route distance had named-road guidance inside a high-risk audit region. The independent road check is incomplete, so guidance is blocked.`,'',''));
   else if(coverageRegionSources.length&&coverage<0.8)notices.push(warningNotice('independentAuditCoverageLimited',`Independent official-road audit coverage is limited to approximately ${Math.round(coverage*100)}% of route distance. Review every unnamed segment while parked.`));
@@ -105,8 +117,8 @@ export function auditCommercialRoute(route,profile={}){
   };
 }
 
-export function applyCommercialRouteAudit(route,profile={}){
-  const audit=auditCommercialRoute(route,profile),notices=[...(route?.notices||[]),...audit.notices];
+export function applyCommercialRouteAudit(route,profile={},stops={}){
+  const audit=auditCommercialRoute(route,profile,stops),notices=[...(route?.notices||[]),...audit.notices];
   const criticalNotices=notices.filter(item=>item.severity==='critical'||item.blocking===true);
   return{
     ...route,

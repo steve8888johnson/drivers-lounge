@@ -81,7 +81,9 @@ export function reviewPresentation(route){
  let message='Guidance locked. The dashed line is for parked review only. Check the notices before recalculating.';
  const access=route?.crossCheck?.accessReview;
  const restriction=stopHint(access?.restrictions),turn=stopHint(access?.uTurns);
- if(codes.has('violatedVehicleRestriction')||codes.has('violatedBlockedRoad')||codes.has('officialCommercialRoadProhibition')){
+ if(codes.has('nycTrailerAccessUnverified')){
+  message='Guidance locked. Confirm local access for this trailer length with NYC DOT. Check the truck route, any permit or exception, and all road warnings.';
+ }else if(codes.has('violatedVehicleRestriction')||codes.has('violatedBlockedRoad')||codes.has('officialCommercialRoadProhibition')){
   message=restriction?'Guidance locked. A restriction was flagged near '+restriction+'. Confirm commercial access with the road authority before recalculating.':
    'Guidance locked. A restriction or closure was flagged. Check the restriction with the road authority before recalculating.';
  }else if(codes.has('violatedAvoidUTurns')){

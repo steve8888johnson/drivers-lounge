@@ -93,3 +93,30 @@ test('tunnel abbreviations and numbered tunnel labels trigger existing Baltimore
   assert.ok(result.criticalNotices.some(i=>i.sourceId==='baltimore'));
  }
 });
+
+test('NYC long-trailer stops require independent access evidence even when both providers would agree',async()=>{
+ const {reviewPresentation}=await import('../src/assets/routing/ui-core.mjs');
+ const route=baseRoute([[40.8,-73.87],[40.72,-73.91]],[{road:'Food Center Dr',lengthMeters:10000}]);
+ for(const origin of [{lat:40.8,lng:-73.87,label:'600 Food Center Dr, Bronx, NY 10474'},{lat:40.72,lng:-73.91,nycCounty:true},{lat:40.65,lng:-73.8,label:'148-18 134th St, Jamaica, NY 11430'}]){
+  const checked=applyCommercialRouteAudit(route,profile,{origin});
+  assert.equal(checked.guidanceEligible,false);
+  assert.equal(checked.criticalNotices[0].code,'nycTrailerAccessUnverified');
+  assert.ok(checked.independentAudit.sources.some(x=>x.id==='nycSize'));
+  assert.match(reviewPresentation(checked).message,/trailer length with NYC DOT/);
+  assert.equal(auditCommercialRoute(route,{...profile,trailerLengthFt:48},{origin}).status,'clear');
+ }
+ for(const label of ['Newark, NJ','Hempstead, NY','Bronx Rd, Newark, NJ','New York Ave, Union City, NJ']){
+  assert.equal(auditCommercialRoute(route,profile,{destination:{lat:40.74,lng:-74.03,label}}).status,'clear');
+ }
+ assert.equal(auditCommercialRoute(route,profile,{origin:{lat:31,lng:-80,label:'Bronx, NY'}}).status,'clear');
+});
+
+test('both geocoders recognize NYC county evidence without trusting county names in other states',async()=>{
+ const {resolveTruckStop}=await import('../api/truck-route.mjs');
+ for(const id of ['here','tomtom'])for(const state of ['NY','VA']){
+  const address=id==='here'?{stateCode:state,county:'Richmond County'}:{countrySubdivision:state,countrySecondarySubdivision:'Richmond'};
+  const item={address,position:{lat:40.6,lng:-74.1,lon:-74.1}};
+  const resolved=await resolveTruckStop('Example Street',{id,key:'test'},async()=>Response.json({items:[item],results:[item]}));
+  assert.equal(Boolean(resolved.nycCounty),state==='NY');
+ }
+});
