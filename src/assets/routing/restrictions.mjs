@@ -1,4 +1,4 @@
-const AUDIT_VERSION='2026-10-18.2';
+const AUDIT_VERSION='2027-01-01.1';
 const NYC_BOUNDS={south:40.48,west:-74.30,north:40.95,east:-73.65};
 const BOSTON_BOUNDS={south:42.24,west:-71.24,north:42.45,east:-70.95};
 const BALTIMORE_BOUNDS={south:39.14,west:-76.82,north:39.42,east:-76.42};
@@ -15,6 +15,18 @@ const SOURCES=Object.freeze({
 const finite=(value,fallback=0)=>{const number=Number(value);return Number.isFinite(number)?number:fallback};
 const positive=(value,fallback=0)=>Math.max(0,finite(value,fallback));
 const fold=value=>String(value||'').toLowerCase().replace(/&/g,' and ').replace(/[.'’`-]/g,' ').replace(/\s+/g,' ').trim();
+// Normalize complete abbreviations only for restriction checks. Do not
+// use this function to increase the cross-provider road overlap score.
+export function restrictionRoadName(value){
+ return fold(String(value||'').replace(/_/g,' '))
+  .replace(/\bpkwy\b/g,'parkway')
+  .replace(/\btunl\b/g,'tunnel')
+  .replace(/\bdr\b/g,'drive')
+  .replace(/\brd\b/g,'road')
+  .replace(/\bf d r\b/g,'fdr')
+  .replace(/\binterstate (?:highway )?895\b/g,'i 895')
+  .replace(/\bi895\b/g,'i 895');
+}
 const contains=(value,needles)=>needles.some(needle=>value.includes(needle));
 const pointInBounds=(point,bounds)=>Array.isArray(point)&&point.length>=2&&finite(point[0],999)>=bounds.south&&finite(point[0],-999)<=bounds.north&&finite(point[1],999)>=bounds.west&&finite(point[1],-999)<=bounds.east;
 const routeEnters=(route,bounds)=>Array.isArray(route?.geometry)&&route.geometry.some(point=>pointInBounds(point,bounds));
@@ -60,7 +72,8 @@ export function auditCommercialRoute(route,profile={}){
   const coverageRegionSources=[];if(inNYC)coverageRegionSources.push('nyc');if(inBoston)coverageRegionSources.push('boston');if(inBaltimore)coverageRegionSources.push('baltimore');
   const matches=[];
   for(const step of route?.steps||[]){
-    const roadRaw=String(step?.road||'').trim(),road=fold(roadRaw);if(!road)continue;
+    const roadRaw=String(step?.road||'').trim(),road=restrictionRoadName(roadRaw);if(!road)continue;
+    const before=matches.length;
     if(inNYC&&contains(road,NYC_ABSOLUTE))matches.push(criticalNotice('officialCommercialRoadProhibition',`Independent audit matched a New York City roadway that prohibits commercial vehicles: ${roadRaw}.`,'nyc',roadRaw));
     if(inNYC&&road.includes('grand central parkway'))matches.push(criticalNotice('officialCommercialRoadProhibition',`Grand Central Parkway has a narrow single-unit exception that this route candidate cannot prove. Guidance is blocked pending manual segment verification: ${roadRaw}.`,'nyc',roadRaw));
     if(inBoston&&contains(road,BOSTON_RIVER_ROADS))matches.push(criticalNotice('officialLowClearanceTruckProhibition',`Independent audit matched a Boston river road restricted to cars because of low clearances: ${roadRaw}.`,'boston',roadRaw));
@@ -70,6 +83,9 @@ export function auditCommercialRoute(route,profile={}){
     if(contains(road,NATIONAL_CAPITAL_PARKWAYS))matches.push(criticalNotice('officialNationalParkCommercialVehicleRestriction',`Independent audit matched a National Park Service park road where commercial vehicles are restricted and generally require a special-use permit: ${roadRaw}. Standard truck guidance is blocked; use another route or an issued permit workflow.`,'nationalCapital',roadRaw));
     if(contains(road,BALTIMORE_WASHINGTON_PARKWAY))matches.push(criticalNotice('officialCommercialRoadProhibition',`Independent audit matched the Baltimore-Washington Parkway, where the National Park Service prohibits commercial vehicles: ${roadRaw}.`,'baltimoreWashington',roadRaw));
     if(contains(road,PA_TURNPIKE_TUNNELS)&&Array.isArray(profile?.hazmatCategories)&&profile.hazmatCategories.length)matches.push(criticalNotice('officialHazmatTunnelClassificationRequired',`Independent audit matched a Pennsylvania Turnpike tunnel while hazardous materials are selected: ${roadRaw}. The standard profile does not capture the exact class/division, placard and bulk-packaging details required to clear the tunnel. Guidance is blocked pending the structured Hazmat route-plan review.`,'paTurnpike',roadRaw));
+    if(Number.isInteger(step.geometryIndex)&&step.geometryIndex>=0&&step.geometryIndex<route.geometry?.length){
+      for(let index=before;index<matches.length;index++)matches[index].geometryIndex=step.geometryIndex;
+    }
   }
   const unique=uniqueMatches(matches),coverage=namedRoadCoverage(route),notices=[...unique];
   if(coverageRegionSources.length&&coverage<0.5)notices.push(criticalNotice('independentAuditCoverageInsufficient',`Only ${Math.round(coverage*100)}% of the route distance had named-road guidance inside a high-risk audit region. The independent road check is incomplete, so guidance is blocked.`,'',''));

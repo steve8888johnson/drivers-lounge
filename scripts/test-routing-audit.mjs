@@ -69,3 +69,27 @@ test('non-retryable provider rejection does not switch engines and invent a rout
  await assert.rejects(()=>calculateTruckRoute({origin:{lat:32.7767,lng:-96.797,label:'Dallas'},destination:{lat:29.7604,lng:-95.3698,label:'Houston'},profile},{fetcher,providers:[{id:'here',key:'here-test'},{id:'tomtom',key:'tomtom-test'}]}),/cannot be routed/i);
  assert.equal(calls,1);
 });
+
+test('abbreviated parkways from the Newark preview are blocked without treating an expressway as a parkway',()=>{
+ const geometry=[[40.828,-73.8389],[40.8217,-73.8364]];
+ for(const road of ['Hutchinson River Pkwy','Grand Central Pkwy','Belt Pkwy. W','F.D.R. Dr']){
+  const result=applyCommercialRouteAudit(baseRoute(geometry,[{road,lengthMeters:10000,geometryIndex:0}]),profile);
+  assert.equal(result.guidanceEligible,false,road);
+  const [notice]=result.criticalNotices;
+  assert.equal(notice.code,'officialCommercialRoadProhibition');
+  assert.equal(notice.road,road);
+  assert.equal(notice.geometryIndex,0);
+ }
+ for(const road of ['Hutchinson River Expy','I-678','Grand Central Terminal']){
+  const result=applyCommercialRouteAudit(baseRoute(geometry,[{road,instruction:'Toward Grand Central Pkwy',lengthMeters:10000}]),profile);
+  assert.equal(result.criticalNotices.length,0,road);
+ }
+});
+test('tunnel abbreviations and numbered tunnel labels trigger existing Baltimore checks',()=>{
+ for(const road of ['Fort McHenry Tunl','Baltimore Harbor Tunl','Interstate Highway 895 N','I895']){
+  const candidate=baseRoute([[39.31,-76.69],[39.23,-76.55]],[{road,lengthMeters:10000}]);
+  const result=applyCommercialRouteAudit(candidate,{...profile,hazmatCategories:['flammable']});
+  assert.equal(result.guidanceEligible,false,road);
+  assert.ok(result.criticalNotices.some(i=>i.sourceId==='baltimore'));
+ }
+});

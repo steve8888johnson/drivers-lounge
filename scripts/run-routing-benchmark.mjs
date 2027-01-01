@@ -7,7 +7,7 @@ import{readRoutingPolicy}from'../src/assets/routing/routing-policy.mjs';
 import{readRoutingProviderReadiness}from'../src/assets/routing/provider-readiness.mjs';
 import{routingBenchmarkCases}from'./routing-benchmark-cases.mjs';
 
-const fold=value=>String(value||'').toLowerCase().replace(/[_-]/g,' ').replace(/\s+/g,' ').trim();
+import{restrictionRoadName as fold}from'../src/assets/routing/restrictions.mjs';
 const wait=milliseconds=>new Promise(resolve=>setTimeout(resolve,milliseconds));
 const args=new Map(process.argv.slice(2).map(value=>{const[index,...rest]=value.replace(/^--/,'').split('=');return[index,rest.join('=')||true]}));
 const live=String(process.env.ROUTING_BENCHMARK_LIVE||'').toLowerCase()==='true';
