@@ -75,3 +75,16 @@ test('the guidance interlock settles after DOM mutations and keeps blocked route
  critical=false;dirty=true;drain();assert.equal(confirmed.disabled,false);assert.equal(banner.hidden,true);
  assert.equal(start.disabled,true,'only the planner, not the interlock, may re-enable Start');
 });
+
+test('only an independently clear route gets a solid line and maneuver list',async()=>{
+ const {reviewPresentation}=await import('../src/assets/routing/ui-core.mjs');
+ const clear={guidanceEligible:true,crossCheck:{status:'aligned',guidanceEligible:true}};
+ assert.equal(reviewPresentation(clear).showSteps,true);
+ for(const route of [null,{...clear,crossCheck:{status:'review'}},{...clear,criticalNotices:[{code:'violatedAvoidUTurns'}]},{...clear,guidanceEligible:false}]){
+  const view=reviewPresentation(route);
+  assert.equal(view.showSteps,false);
+  assert.ok(view.line.dashArray);
+  assert.match(view.message,/Guidance locked/);
+ }
+ assert.match(reviewPresentation({...clear,criticalNotices:[{code:'violatedAvoidUTurns'}]}).message,/U-turn/);
+});
