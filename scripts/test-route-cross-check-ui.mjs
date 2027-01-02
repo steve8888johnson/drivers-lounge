@@ -178,3 +178,39 @@ test('terminal roads at ORD and Logan prompt a receiving check only on the affec
  assert.doesNotMatch(crossCheckPresentation(stale).bodyExtra||'',/terminal/);
  assert.doesNotMatch(dispatchRequest({status:'blocked',accessReview:{passengerTerminals:['untrusted']}}),/untrusted|terminal/);
 });
+
+test('dispatch separates excluded paths, truck mode coverage and the permitted corridor',async()=>{
+ const {dispatchRequest}=await import('../src/assets/routing/route-cross-check-ui.mjs');
+ const check={status:'blocked',persistentGaps:{pairs:0},excludedPairGaps:{pairs:2,origin:1708,middle:26426},
+  pairEvidence:[{status:'blocked',flags:['secondaryBlocked']},{status:'ineligible'}]};
+ assert.match(crossCheckPresentation(check).bodyExtra,/All 2 excluded pairs.*1,708 m near pickup.*26,426 m/);
+ assert.match(dispatchRequest(check),/origin truck gate.*\n.*highway and interchanges/);
+ assert.doesNotMatch(dispatchRequest(check),/destination truck gate/);
+ for(const invalid of [{persistentGaps:{pairs:1}},{pairEvidence:[{status:'review'},{status:'ineligible'}]},{pairEvidence:[]},{status:'aligned'}]){
+  assert.doesNotMatch(dispatchRequest({...check,...invalid}),/excluded pairs/);
+ }
+});
+
+test('mode gap lengths require complete endpoint evidence and only use the displayed route',async()=>{
+ const {modeGapSummary}=await import('../src/assets/routing/ui-core.mjs');
+ const start={touchesStart:true,touchesEnd:false,fromStartMeters:0,fromEndMeters:42437,lengthMeters:981};
+ const end={touchesStart:false,touchesEnd:true,fromStartMeters:43023,fromEndMeters:0,lengthMeters:396};
+ const coverage={complete:true,confirmed:false,nonTruck:2,zones:['origin','destination'],gaps:[end,start]};
+ assert.match(modeGapSummary(coverage),/first 981 m and last 396 m/);
+ for(const bad of [[],[end,end],[end],[start,{...end,lengthMeters:-1}],[end,{...start,touchesStart:false}],
+  [end,{...start,fromStartMeters:9}],[start,{...end,lengthMeters:'private'}]]){
+  const text=modeGapSummary({...coverage,gaps:bad});
+  assert.match(text,/near pickup and near delivery/);
+  assert.doesNotMatch(text,/first|last|private/);
+ }
+});
+
+test('Washington receiving instructions follow the actual stop role',async()=>{
+ const {dispatchRequest}=await import('../src/assets/routing/route-cross-check-ui.mjs');
+ for(const [stopRoles,purpose] of [[['origin'],'pickup'],[['destination'],'delivery'],[[],'stop']]){
+  const profile={overallLengthFt:72,axleCount:5};
+  const text=dispatchRequest({status:'blocked'},{route:{profile,criticalNotices:[{code:'whiteHouseAccessUnverified',stopRoles}]}});
+  assert.ok(text.includes('authorized '+purpose+' location'));
+  assert.match(text,/72 ft overall, 5 axles/);
+ }
+});

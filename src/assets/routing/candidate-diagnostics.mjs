@@ -11,11 +11,27 @@ function roadAt(steps,index){
  }
  return road;
 }
+// An overpass or a loop may return close to a stop much later in the trip.
+// Measure along the displayed path and stop walking after the first 500 m.
+function nearStop(geometry,index,increment){
+ if(!Number.isInteger(index)||!point(geometry[index]))return false;
+ let length=0;
+ for(let i=index+increment;i>=0&&i<geometry.length;i+=increment){
+  if(!point(geometry[i]))return false;
+  length+=distanceMeters(geometry[i-increment],geometry[i]);
+  if(!Number.isFinite(length)||length>500)return false;
+ }
+ return true;
+}
 function summarize({rank,result},issuesOnly=false){
  const {geometry=[],steps=[],criticalNotices=[],distanceMeters:length,durationSeconds:time}=result.route;
  const start=geometry[0],end=geometry.at(-1);
  const issues=[];
  function mark(code,index,reportedRoad){
+  if(issuesOnly){
+   issues.push({code,origin:nearStop(geometry,index,-1),destination:nearStop(geometry,index,1)});
+   return;
+  }
   const here=geometry[index];
   issues.push({code:label(code),location:point(here),road:label(reportedRoad)||(here?roadAt(steps,index):null),
    fromStart:here?Math.round(distanceMeters(here,start)):null,fromEnd:here?Math.round(distanceMeters(here,end)):null});
@@ -150,8 +166,8 @@ function passengerEnds({geometry,steps}){
  return ends;
 }
 
-// A parked-review hint about the displayed pair only. Use straight-line
-// distances to both endpoints. Never infer an entrance, change the route
+// A parked-review hint about the displayed pair only. The diagnostics
+// retain straight-line distances. Never infer an entrance, change the route
 // or expose a discarded route's coordinates to the client.
 export function accessReview(first,second){
  const uTurns=new Set(),restrictions=new Set(),passengerTerminals=new Set();
@@ -159,12 +175,11 @@ export function accessReview(first,second){
   for(const side of passengerEnds(result.route))passengerTerminals.add(side);
   const {issues}=summarize({rank:1,result},true);
   for(const issue of issues){
-   const {code,fromStart,fromEnd}=issue;
+   const {code,origin,destination}=issue;
    const group=code==='violatedAvoidUTurns'?uTurns:
     ['violatedVehicleRestriction','violatedBlockedRoad','officialCommercialRoadProhibition'].includes(code)?restrictions:null;
-   if(!group||!Number.isFinite(fromStart)||!Number.isFinite(fromEnd))continue;
-   if(fromStart<=500&&fromEnd>500)group.add('origin');
-   if(fromEnd<=500&&fromStart>500)group.add('destination');
+   if(!group||origin===destination)continue;
+   group.add(origin?'origin':'destination');
   }
  }
  if(!uTurns.size&&!restrictions.size&&!passengerTerminals.size)return undefined;
@@ -225,17 +240,28 @@ export function compareCandidateZones(here,tomtom,pairs){
  return zones;
 }
 
-export function persistentGaps(zones){
- const comparable=zones.filter(z=>!z.veto);
+function sharedGaps(comparable){
  if(!comparable.length)return {pairs:0};
  const out={pairs:comparable.length};
  for(const side of ['origin','destination']){
-  if(comparable.every(z=>z[side]?.samples===42&&z[side].maxMeters>500))
+  if(comparable.every(z=>z[side]?.samples===42&&Number.isSafeInteger(z[side].maxMeters)&&z[side].maxMeters>500))
    out[side]=Math.min(...comparable.map(z=>z[side].maxMeters));
  }
  // Use the full-route review threshold only as a hint. The path and
  // restriction checks remain authoritative, even for a very small gap.
- if(comparable.every(z=>z.middle?.samples>=20&&z.middle.p95Meters>5000))
+ if(comparable.every(z=>Number.isSafeInteger(z.middle?.samples)&&z.middle.samples>=20&&Number.isSafeInteger(z.middle.p95Meters)&&z.middle.p95Meters>5000))
   out.middle=Math.min(...comparable.map(z=>z.middle.p95Meters));
  return out;
+}
+
+export function persistentGaps(zones){
+ return sharedGaps(zones.filter(z=>!z.veto));
+}
+
+// Keep excluded paths out of the consensus and its comparable-pair count.
+// If nothing survives, report only issues common to every measured pair.
+export function excludedPairGaps(zones){
+ if(zones.length<2||!zones.every(z=>z.veto===true))return;
+ const gaps=sharedGaps(zones);
+ if(gaps.origin||gaps.destination||gaps.middle)return gaps;
 }

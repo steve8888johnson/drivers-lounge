@@ -1,5 +1,5 @@
 import {boroughAt} from './nyc-stop.mjs';
-const AUDIT_VERSION='2027-01-01.5';
+const AUDIT_VERSION='2027-01-01.6';
 const NYC_BOUNDS={south:40.47,west:-74.30,north:40.95,east:-73.65};
 const BOSTON_BOUNDS={south:42.24,west:-71.24,north:42.45,east:-70.95};
 const BALTIMORE_BOUNDS={south:39.14,west:-76.82,north:39.42,east:-76.42};
@@ -16,7 +16,8 @@ const SOURCES=Object.freeze({
   boston:{agency:'Massachusetts Department of Conservation and Recreation',title:'Storrowing public-awareness guidance',url:'https://www.mass.gov/news/dcr-launches-annual-storrowing-public-awareness-campaign-ahead-of-move-in-day-in-greater-boston',verified:'2026-10-18'},
   baltimore:{agency:'Maryland Transportation Authority',title:'Harbor Crossings hazardous-material and vehicle restrictions',url:'https://mdta.maryland.gov/HarborCrossings',verified:'2026-10-18'},
   nationalCapital:{agency:'U.S. National Park Service',title:'Commercial Vehicle Use and Parkway Restrictions',url:'https://www.nps.gov/gwmp/planyourvisit/vehicles.htm',verified:'2026-10-18'},
-  baltimoreWashington:{agency:'U.S. National Park Service',title:'Baltimore-Washington Parkway Safety and Commercial Vehicle Prohibition',url:'https://www.nps.gov/bawa/planyourvisit/safety.htm',verified:'2026-10-18'},
+  baltimoreWashington:{agency:'U.S. National Park Service',title:'Baltimore-Washington Parkway Safety and Commercial Vehicle Prohibition',url:'https://www.nps.gov/bawa/planyourvisit/safety.htm',verified:'2027-01-01'},
+  parkwayJurisdiction:{agency:'Federal Highway Administration',title:'Baltimore-Washington Parkway jurisdiction, section 2.2',url:'https://highways.dot.gov/sites/fhwa.dot.gov/files/docs/federal-lands/programs/federal-lands-planning-program/8451/bwp-full-report.pdf#page=30',verified:'2027-01-01'},
   paTurnpike:{agency:'Pennsylvania Turnpike Commission',title:'Hazardous Materials Tunnel Restrictions',url:'https://www.paturnpike.com/commercial/permits-restrictions/hazardous-materials-(placarded-loads)',verified:'2026-10-18'}
 });
 
@@ -96,7 +97,7 @@ function executiveStop(stop){
  return executiveAvenue(address)||/^1600 pennsylvania (?:ave|avenue)(?: n ?w)?$/.test(address);
 }
 function accessNotice(road){
- return criticalNotice('whiteHouseAccessUnverified','Public vehicle access is restricted at the White House. Obtain an authorized delivery location and access instructions before recalculating.','whiteHouse',road);
+ return criticalNotice('whiteHouseAccessUnverified','Public vehicle access is restricted at the White House. Obtain an authorized stop and access instructions before recalculating.','whiteHouse',road);
 }
 export function auditCommercialRoute(route,profile={},stops={}){
   const inNYC=routeEnters(route,NYC_BOUNDS),inBoston=routeEnters(route,BOSTON_BOUNDS),inBaltimore=routeEnters(route,BALTIMORE_BOUNDS);
@@ -125,7 +126,9 @@ export function auditCommercialRoute(route,profile={},stops={}){
     const i895Restricted=positive(profile?.widthInches)>96||positive(profile?.heightInches)>162||positive(profile?.trailerCount)>1||Boolean(profile?.hazmatCategories?.length);
     if(inBaltimore&&i895Restricted&&(contains(road,BALTIMORE_TUNNELS)||contains(road,I895)))matches.push(criticalNotice('officialBaltimoreTunnelVehicleRestriction',`Independent audit cannot clear this vehicle for the I-895 Baltimore Harbor Tunnel corridor: ${roadRaw}.`,'baltimore',roadRaw));
     if(contains(road,NATIONAL_CAPITAL_PARKWAYS))matches.push(criticalNotice('officialNationalParkCommercialVehicleRestriction',`Independent audit matched a National Park Service park road where commercial vehicles are restricted and generally require a special-use permit: ${roadRaw}. Standard truck guidance is blocked; use another route or an issued permit workflow.`,'nationalCapital',roadRaw));
-    if(contains(road,BALTIMORE_WASHINGTON_PARKWAY))matches.push(criticalNotice('officialCommercialRoadProhibition',`Independent audit matched the Baltimore-Washington Parkway, where the National Park Service prohibits commercial vehicles: ${roadRaw}.`,'baltimoreWashington',roadRaw));
+    // A label can cover both jurisdictions. Keep the hold even when the
+    // maneuver is north of MD 175 or only references an exit sign.
+    if(contains(road,BALTIMORE_WASHINGTON_PARKWAY))matches.push(criticalNotice('officialCommercialRoadProhibition','The National Park Service prohibits commercial vehicles on its section of the Baltimore-Washington Parkway. The road name alone cannot identify the segment. Verify the exact roadway and authority before recalculating.','baltimoreWashington',roadRaw));
     if(contains(road,PA_TURNPIKE_TUNNELS)&&Array.isArray(profile?.hazmatCategories)&&profile.hazmatCategories.length)matches.push(criticalNotice('officialHazmatTunnelClassificationRequired',`Independent audit matched a Pennsylvania Turnpike tunnel while hazardous materials are selected: ${roadRaw}. The standard profile does not capture the exact class/division, placard and bulk-packaging details required to clear the tunnel. Guidance is blocked pending the structured Hazmat route-plan review.`,'paTurnpike',roadRaw));
     if(Number.isInteger(step.geometryIndex)&&step.geometryIndex>=0&&step.geometryIndex<route.geometry?.length){
       for(let index=before;index<matches.length;index++)matches[index].geometryIndex=step.geometryIndex;
@@ -146,6 +149,7 @@ export function auditCommercialRoute(route,profile={},stops={}){
   const sourceIds=[...new Set([...coverageRegionSources,...unique.map(item=>item.sourceId).filter(Boolean)])];
   if(cityStops.some(side=>boroughAt(Number(stops[side].lat),Number(stops[side].lng))))sourceIds.push('nycBoundaries');
   if(sourceIds.includes('whiteHouse'))sourceIds.push('whiteHouseAuthority');
+  if(sourceIds.includes('baltimoreWashington'))sourceIds.push('parkwayJurisdiction');
   return{
     version:AUDIT_VERSION,
     checkedAt:new Date().toISOString(),

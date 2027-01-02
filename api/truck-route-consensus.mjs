@@ -1,5 +1,5 @@
 import{distanceMeters}from'../src/assets/routing/core.mjs';
-import{accessReview,approachGaps,candidateDiagnostics,compareCandidateZones,persistentGaps}from'../src/assets/routing/candidate-diagnostics.mjs';
+import{accessReview,approachGaps,candidateDiagnostics,compareCandidateZones,excludedPairGaps,persistentGaps}from'../src/assets/routing/candidate-diagnostics.mjs';
 import{alternateLimit,calculateTruckRoute,providerSequenceFromOptions,resolveTruckStop}from'./truck-route.mjs';
 import{applyRouteConsensus}from'../src/assets/routing/route-consensus.mjs';
 import{applyRouteIntegrityAudit}from'../src/assets/routing/route-integrity.mjs';
@@ -150,6 +150,8 @@ export async function calculateConsensusTruckRoute(input,{calculator=calculateTr
   if(policy.environment==='preview'&&result.crossCheck.status!=='aligned'){
    const zones=compareCandidateZones(here,tomtom,pairEvidence);
    result.crossCheck.persistentGaps=persistentGaps(zones);
+   const excluded=excludedPairGaps(zones);
+   if(excluded)result.crossCheck.excludedPairGaps=excluded;
    if(inspect){
     diagnostics=candidateDiagnostics(here,tomtom);
     diagnostics.approaches=zones;

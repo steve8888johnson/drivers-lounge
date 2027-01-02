@@ -73,6 +73,23 @@ function stopHint(labels){
  return '';
 }
 
+// Distances describe only the displayed candidate. An interior gap, a
+// rounded offset of zero or an incomplete list cannot establish an end.
+function modeGapLengths({nonTruck,zones,gaps}){
+ if(!Array.isArray(gaps)||gaps.length!==nonTruck||gaps.length>2||zones.includes('middle'))return '';
+ const ends=new Map();
+ for(const gap of gaps){
+  if(!gap||!Number.isSafeInteger(gap.lengthMeters)||gap.lengthMeters<=0||
+     !Number.isSafeInteger(gap.fromStartMeters)||!Number.isSafeInteger(gap.fromEndMeters))return '';
+  const pickup=gap.touchesStart===true&&gap.touchesEnd===false&&gap.fromStartMeters===0&&gap.fromEndMeters>0;
+  const delivery=gap.touchesEnd===true&&gap.touchesStart===false&&gap.fromEndMeters===0&&gap.fromStartMeters>0;
+  const side=pickup?'origin':delivery?'destination':null;
+  if(!side||ends.has(side)||!zones.includes(side))return '';
+  ends.set(side,(pickup?'first ':'last ')+gap.lengthMeters.toLocaleString('en-US')+' m');
+ }
+ if(ends.size!==zones.length)return '';
+ return ' On this option, truck mode is unconfirmed for the '+[ends.get('origin'),ends.get('destination')].filter(Boolean).join(' and ')+'.';
+}
 export function modeGapSummary(coverage){
  if(!coverage?.complete||coverage.confirmed!==false||!(coverage.nonTruck>0)||!Array.isArray(coverage.zones))return '';
  const labels=[];
@@ -81,7 +98,7 @@ export function modeGapSummary(coverage){
  if(coverage.zones.includes('destination'))labels.push('near delivery');
  if(!labels.length)return '';
  const place=labels.length===3?labels.slice(0,2).join(', ')+' and '+labels[2]:labels.join(' and ');
- return 'TomTom reports a gap in truck routing '+place+'.';
+ return 'TomTom reports a gap in truck routing '+place+'.'+modeGapLengths(coverage);
 }
 export function reviewPresentation(route){
  const verified=hasIndependentlyVerifiedGuidance(route);
@@ -103,7 +120,7 @@ export function reviewPresentation(route){
  }else if(codes.has('carpoolEligibilityUnverified')){
   message='Guidance locked. A candidate requires carpool lane access. Confirm a truck route without that section.';
  }else if(codes.has('whiteHouseAccessUnverified')){
-  message='Guidance locked. White House access is restricted. Confirm the authorized delivery location and access instructions with the receiving office.';
+  message='Guidance locked. White House access is restricted. Confirm the authorized stop and access instructions with the receiving office.';
  }else if(codes.has('nycTrailerAccessUnverified')){
   message='Guidance locked. Confirm local access for this trailer length with NYC DOT. Check the truck route, any permit or exception, and all road warnings.';
  }else if(missingMode){

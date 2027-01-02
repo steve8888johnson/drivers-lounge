@@ -358,3 +358,52 @@ test('ordinary preview reports recurring gaps without an extra geocoder or rejec
  }
  assert.equal(calls,4);
 });
+
+test('common problems on excluded pairs are separate from eligible comparisons',async()=>{
+ const {excludedPairGaps,persistentGaps}=await import('../src/assets/routing/candidate-diagnostics.mjs');
+ const zone={veto:true,origin:{samples:42,maxMeters:1708},destination:{samples:42,maxMeters:7},
+  middle:{samples:256,p95Meters:26426}};
+ const other={...zone,middle:{samples:256,p95Meters:42000}};
+ assert.deepEqual(excludedPairGaps([zone,other]),{pairs:2,origin:1708,middle:26426});
+ assert.deepEqual(persistentGaps([zone,other]),{pairs:0});
+ assert.equal(excludedPairGaps([zone,{...other,veto:false}]),undefined);
+ assert.equal(excludedPairGaps([zone]),undefined);
+ for(const origin of [{samples:41,maxMeters:995},{samples:42,maxMeters:500},{samples:42,maxMeters:Infinity},null])
+  assert.equal(excludedPairGaps([zone,{...other,origin,middle:null}]),undefined);
+});
+
+test('preview reports shared approach splits even when all candidates are vetoed without extra calls',async()=>{
+ for(const policy of [previewPolicy,productionPolicy]){
+  let calls=0;
+  const calculator=async(_,{providers:[p]})=>{
+   calls++;
+   if(p.id==='here')return {...blockedPrimary(),alternatives:[alternative(2,{guidanceEligible:false})]};
+   return makeResult(p.label,{geometry:geometry.map(([a,b])=>[a,b+.02])});
+  };
+  const r=await calculateConsensusTruckRoute({},{providers,calculator,policy});
+  assert.equal(calls,2);
+  assert.equal(r.previewDiagnostics,undefined);
+  assert.equal(r.route.guidanceEligible,false);
+  assert.equal(r.route.safetyRecord.decision,'blocked');
+  const reported=r.route.crossCheck.excludedPairGaps;
+  if(policy===productionPolicy)assert.equal(reported,undefined);
+  else{
+   assert.equal(reported.pairs,2);
+   assert.ok(reported.origin>500&&reported.destination>500);
+   assert.deepEqual(Object.keys(reported).sort(),['destination','origin','pairs']);
+   assert.deepEqual(r.crossCheck.persistentGaps,{pairs:0});
+  }
+ }
+});
+
+test('a later pass by the origin is not a pickup U-turn',async()=>{
+ const {accessReview}=await import('../src/assets/routing/candidate-diagnostics.mjs');
+ const empty={route:{steps:[],geometry:[]}};
+ const trip=(geometry,geometryIndex)=>({route:{geometry,steps:[{action:'uturn',geometryIndex}],criticalNotices:[hereUTurn]}});
+ const path=[[32,-96],[32.001,-96],[32.03,-96],[32.0002,-96],[32.05,-96]];
+ assert.equal(accessReview(trip(path,3),empty),undefined);
+ assert.equal(accessReview(empty,trip([...path].reverse(),1)),undefined);
+ assert.equal(accessReview(trip(path,20),empty),undefined);
+ assert.deepEqual(accessReview(trip(path,1),empty).uTurns,['origin']);
+ assert.deepEqual(accessReview(empty,trip([...path].reverse(),3)).uTurns,['destination']);
+});

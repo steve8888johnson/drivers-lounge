@@ -46,6 +46,23 @@ function addressSummary(crossCheck){
  return parts.length?'Address check — '+parts.join(', ')+'. Confirm actual truck gates separately.':'';
 }
 
+function excludedReview(check){
+ const data=check.excludedPairGaps;
+ if(!['blocked','review'].includes(check.status)||!Number.isSafeInteger(data?.pairs)||data.pairs<2||
+    data.pairs!==check.pairEvidence?.length||check.persistentGaps?.pairs!==0||
+    lockedPairSummary(check.pairEvidence)?.excluded!==data.pairs)return;
+ const issues=[],ends=[];
+ for(const [side,place] of [['origin','pickup'],['destination','delivery']]){
+  if(!Number.isSafeInteger(data[side])||data[side]<=500)continue;
+  ends.push(side);
+  issues.push('at least '+data[side].toLocaleString('en-US')+' m near '+place);
+ }
+ const corridor=Number.isSafeInteger(data.middle)&&data.middle>5000;
+ if(corridor)issues.push('at least '+data.middle.toLocaleString('en-US')+' m in the middle (95th percentile)');
+ if(!issues.length)return;
+ return {ends,corridor,text:'All '+data.pairs+' excluded pairs also showed a path difference of '+issues.join(' and ')};
+}
+
 function passengerReview(check){
  const sides=check?.accessReview?.passengerTerminals;
  if(!Array.isArray(sides))return '';
@@ -66,6 +83,8 @@ export function crossCheckPresentation(crossCheck={}){
   return{tone:'good',eyebrow:'INDEPENDENT ROUTE CHECK',title:'Professional providers aligned',body:`${providers.join(' and ')||'Two configured providers'} produced route candidates within the current safety thresholds${details.length?`: ${details.join(' · ')}`:'.'}`,badge:'Cross-checked',...(crossCheck.addressAudit?{bodyExtra:' '+addressSummary(crossCheck)}:{})};
  }
  const differences=[];
+ const excluded=excludedReview(crossCheck);
+ if(excluded)differences.push(excluded.text);
  const terminal=passengerReview(crossCheck);
  if(terminal)differences.push(terminal);
  const auditText=addressSummary(crossCheck);
@@ -128,11 +147,12 @@ export function dispatchRequest(check={},payload={}){
  const sides=['origin','destination'];
  const roles=code=>sides.filter(s=>notices.some(n=>n.code===code&&n.stopRoles?.includes(s)));
  const common=check.persistentGaps;
+ const excluded=excludedReview(check);
  const coverage=check.secondary?.truckCoverage||route.truckCoverage;
  const gapNote=modeGapSummary(coverage);
  const affected=sides.filter(s=>{
   const gap=check.approachGaps?.[s];
-  return (gapNote&&coverage.zones.includes(s))||check.addressHolds?.[s]||common?.[s]>500||(gap?.samples===42&&gap.maxMeters>500)||
+  return excluded?.ends.includes(s)||(gapNote&&coverage.zones.includes(s))||check.addressHolds?.[s]||common?.[s]>500||(gap?.samples===42&&gap.maxMeters>500)||
    (Array.isArray(check.accessReview?.passengerTerminals)&&check.accessReview.passengerTerminals.includes(s))||
    check.accessReview?.uTurns?.includes(s)||check.accessReview?.restrictions?.includes(s)||
    roles('nycTrailerAccessUnverified').includes(s)||roles('whiteHouseAccessUnverified').includes(s);
@@ -144,15 +164,22 @@ export function dispatchRequest(check={},payload={}){
  const specs=[];
  if(Number.isFinite(profile.trailerLengthFt)&&profile.trailerLengthFt>0)specs.push(profile.trailerLengthFt+' ft trailer');
  if(Number.isFinite(profile.grossWeightLb)&&profile.grossWeightLb>0)specs.push(profile.grossWeightLb.toLocaleString('en-US')+' lb gross');
+ if(Number.isFinite(profile.overallLengthFt)&&profile.overallLengthFt>0)specs.push(profile.overallLengthFt+' ft overall');
+ if(Number.isSafeInteger(profile.axleCount)&&profile.axleCount>0)specs.push(profile.axleCount+' axles');
  if(specs.length)lines.push('Truck profile — '+specs.join(', ')+'.');
  if(gapNote)lines.push(gapNote);
+ if(excluded)lines.push(excluded.text+'.');
  const terminal=passengerReview(check);
  if(terminal)lines.push(terminal+'.');
  if(codes.has('florida4TruckRestriction'))lines.push('Confirm a permitted truck corridor outside Orlando I-4 Express.');
  if(codes.has('florida95TruckRestriction'))lines.push('Confirm an eligible truck corridor outside the South Florida 95 Express lanes.');
  if(codes.has('pulaskiTruckRestriction'))lines.push('Confirm a truck crossing that avoids the Pulaski Skyway.');
  if(codes.has('carpoolEligibilityUnverified'))lines.push('Verify a route without carpool-only lanes.');
- if(codes.has('whiteHouseAccessUnverified'))lines.push('Obtain the authorized delivery location and access instructions from the White House receiving office.');
+ if(codes.has('whiteHouseAccessUnverified')){
+  const stops=roles('whiteHouseAccessUnverified');
+  const purpose=stops.length!==1?'stop':stops[0]==='origin'?'pickup':'delivery';
+  lines.push('Obtain the authorized '+purpose+' location and access instructions from the White House receiving office.');
+ }
  if(codes.has('nycTrailerAccessUnverified'))lines.push('Confirm the designated truck route and applicable permit or exception with NYC DOT for '+(roles('nycTrailerAccessUnverified').join(' and ')||'the NYC stop')+'.');
  for(const side of affected){
   const turn=check.accessReview?.uTurns?.includes(side);
@@ -165,7 +192,7 @@ export function dispatchRequest(check={},payload={}){
  }
  if(!affected.length)lines.push('Confirm both truck gate pins and the permitted approaches.');
  if(profile.hazmatCategories?.length)lines.push('Confirm the authorized hazmat corridor and tunnel restrictions for the actual load with the carrier safety team.');
- else if((gapNote&&coverage.zones.includes('middle'))||common?.middle>5000||check.flags?.includes('corridor')||check.pairEvidence?.some(p=>p.flags?.includes('corridor')))
+ else if(excluded?.corridor||(gapNote&&coverage.zones.includes('middle'))||common?.middle>5000||check.flags?.includes('corridor')||check.pairEvidence?.some(p=>p.flags?.includes('corridor')))
   lines.push('Confirm the permitted truck corridor, including the required highway and interchanges.');
  else if(!affected.length||check.flags?.includes('geometry'))lines.push('Verify the truck corridor and applicable road restrictions.');
  return lines.join('\n');

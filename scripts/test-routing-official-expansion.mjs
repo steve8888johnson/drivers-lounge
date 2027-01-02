@@ -32,3 +32,10 @@ test('expanded official sources retain verifiable agency URLs',()=>{
  assert.match(officialRestrictionSources.baltimoreWashington.url,/nps\.gov/);
  assert.match(officialRestrictionSources.paTurnpike.url,/paturnpike\.com/);
 });
+
+test('a northern parkway label keeps the hold without asserting federal jurisdiction',()=>{
+ const audit=auditCommercialRoute(routeFor('Baltimore Washington Pkwy N',[[39.264,-76.6344],[39.2667,-76.6351]]),profile);
+ assert.equal(audit.status,'blocked');
+ assert.match(audit.criticalNotices[0].title,/on its section.*Verify the exact roadway/);
+ assert.ok(audit.sources.some(s=>s.id==='parkwayJurisdiction'&&s.url.startsWith('https://highways.dot.gov/')));
+});
