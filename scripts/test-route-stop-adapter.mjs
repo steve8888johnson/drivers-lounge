@@ -78,3 +78,11 @@ test('ambiguous, unparseable and coarse pins never fall back to address lookup',
  }
  for(const address of ['1 Hotel Rd, Newark, NJ','55-15 Grand Ave, Maspeth, NY','148-18 134th St, Jamaica, NY','Current GPS location'])assert.equal(looksLikePin(address),false);
 });
+
+test('different spellings of the same gate cannot become both stops',()=>{
+ const destinationInput=input('40.719600, -73.915100');
+ const selected=input('Gate A');
+ writeSelectedStop(selected,{lat:40.7196,lng:-73.9151,label:'Gate A'});
+ for(const originInput of [input('40.7196,-73.9151'),selected])
+  assert.throws(()=>transformTruckRouteRequest({},{originInput,destinationInput,gatePinsConfirmed:true}),/same location/);
+});

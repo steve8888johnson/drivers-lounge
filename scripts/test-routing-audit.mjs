@@ -213,3 +213,35 @@ test('Orlando I-4 Express excludes trailers and three or more axles at the actua
  assert.match(view.message,/I-4 Express.*95 Express/);
  assert.match(dispatchRequest(crossCheck),/I-4 Express[\s\S]+95 Express/);
 });
+
+test('Houston frontage review follows the requested stop, never a through road or a separate dock',()=>{
+ const grb={lat:29.7529,lng:-95.3584,label:'1001 Avenida de las Americas, Houston, TX'};
+ const route=baseRoute([[29.751,-95.359],[29.7529,-95.3584]],[{road:'Avenida de las Americas',lengthMeters:200}],200);
+ for(const side of ['origin','destination']){
+  const check=applyCommercialRouteAudit(route,profile,{[side]:grb});
+  assert.equal(check.guidanceEligible,false);
+  assert.deepEqual(check.criticalNotices[0].stopRoles,[side]);
+  assert.equal(check.criticalNotices[0].code,'houstonDockUnverified');
+  assert.match(check.independentAudit.sources[0].url,/grbhouston/);
+ }
+ for(const stop of [null,{...grb,label:'Dock 7'},{...grb,lat:32.78},{...grb,label:'11001 Avenida de las Americas'},{...grb,label:'1001 Avenida de las Americas Annex'}])
+  assert.equal(applyCommercialRouteAudit(route,profile,{origin:stop}).guidanceEligible,true);
+});
+
+test('Georgia venue addresses prompt both dock checks without declaring a road illegal',()=>{
+ const origin={lat:33.758,lng:-84.397,label:'285 Andrew Young International Blvd NW, Atlanta, GA'};
+ const destination={lat:32.086,lng:-81.086,label:'1 International Drive, Savannah, GA'};
+ const check=applyCommercialRouteAudit(baseRoute([[33.758,-84.397],[32.086,-81.086]],[]),profile,{origin,destination});
+ assert.deepEqual(check.notices.map(n=>[n.code,n.stopRoles,n.blocking]),[
+  ['atlantaDockReview',['origin'],false],['savannahDockReview',['destination'],false]]);
+ assert.equal(check.guidanceEligible,true);
+ assert.deepEqual(check.independentAudit.sources.map(s=>s.id),['gwcc','scc']);
+});
+
+test('identical coordinates stop before any provider route request',async()=>{
+ let calls=0;
+ const stop={lat:32.7743,lng:-96.8014};
+ await assert.rejects(()=>calculateTruckRoute({origin:stop,destination:{...stop,label:'Other name'},profile},{
+  fetcher:async()=>{calls++;throw Error('unexpected provider call')},providers:[{id:'here',key:'fixture'}]}),/same location/);
+ assert.equal(calls,0);
+});

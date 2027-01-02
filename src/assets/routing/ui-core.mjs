@@ -119,6 +119,8 @@ export function reviewPresentation(route){
   message='Guidance locked. A candidate uses the Pulaski Skyway. Confirm a permitted truck crossing and review any NYC trailer restrictions.';
  }else if(codes.has('carpoolEligibilityUnverified')){
   message='Guidance locked. A candidate requires carpool lane access. Confirm a truck route without that section.';
+ }else if(codes.has('houstonDockUnverified')){
+  message='Guidance locked. No loading or unloading on the Houston convention center frontage. Confirm the assigned truck dock and gate.';
  }else if(codes.has('whiteHouseAccessUnverified')){
   message='Guidance locked. White House access is restricted. Confirm the authorized stop and access instructions with the receiving office.';
  }else if(codes.has('nycTrailerAccessUnverified')){

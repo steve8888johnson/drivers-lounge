@@ -1,10 +1,14 @@
 import {boroughAt} from './nyc-stop.mjs';
-const AUDIT_VERSION='2027-01-01.6';
+const AUDIT_VERSION='2027-01-02.1';
 const NYC_BOUNDS={south:40.47,west:-74.30,north:40.95,east:-73.65};
 const BOSTON_BOUNDS={south:42.24,west:-71.24,north:42.45,east:-70.95};
 const BALTIMORE_BOUNDS={south:39.14,west:-76.82,north:39.42,east:-76.42};
 
 const SOURCES=Object.freeze({
+  grb:{agency:'George R. Brown Convention Center',title:'Exhibitor guidelines for freight and frontage access',url:'https://www.grbhouston.com/exhibitors/exhibitor-guidelines/',verified:'2027-01-02'},
+  kbh:{agency:'Kay Bailey Hutchison Convention Center Dallas',title:'Dock and marshaling instructions',url:'https://www.dallasconventioncenter.com/exhibitors/exhibitors-faqs',verified:'2027-01-02'},
+  gwcc:{agency:'Georgia World Congress Center Authority',title:'Event planning guide, marshaling yard',url:'https://www.gwcca.org/wp-content/uploads/2025/06/GWCCA-Planning-Guide-1.24.25.pdf#page=44',verified:'2027-01-02'},
+  scc:{agency:'Savannah Convention Center',title:'Service contractor guidelines, loading docks and marshaling',url:'https://www.savconventioncenter.com/wp-content/uploads/2025/06/SCC-Service-Contractor-Guidelines-2025.pdf#page=14',verified:'2027-01-02'},
   florida4:{agency:'Florida Department of Transportation',title:'Vehicles allowed on I-4 Express',url:'https://i4express.com/do-you-know-what-vehicles-are-allowed-in-i-4-express/',verified:'2027-01-01'},
   florida95:{agency:'Florida 95 Express',title:'Truck restrictions on 95 Express',url:'https://95express.com/faqs/',verified:'2027-01-01'},
   pulaski:{agency:'New Jersey Department of Transportation',title:'US 1 and 9 restricted access',url:'https://www.nj.gov/transportation/refdata/traffic_orders/access/rt1_9.shtm',verified:'2027-01-01'},
@@ -99,6 +103,34 @@ function executiveStop(stop){
 function accessNotice(road){
  return criticalNotice('whiteHouseAccessUnverified','Public vehicle access is restricted at the White House. Obtain an authorized stop and access instructions before recalculating.','whiteHouse',road);
 }
+// Require the published street address AND local coordinates. This is a
+// stop review, never a ban on driving along a nearby road. These bounds
+// disambiguate a venue, not a gate or the limits of a legal restriction.
+const venueChecks=[
+ {area:{south:29.747,north:29.758,west:-95.365,east:-95.350},
+  address:/^1001 avenida de las americas$/,
+  notice:criticalNotice('houstonDockUnverified','The George R. Brown Convention Center prohibits loading or unloading on its Avenida de las Americas frontage. Confirm the designated freight dock and access instructions.','grb','')},
+ {area:{south:32.768,north:32.781,west:-96.812,east:-96.792},
+  address:/^650 (?:south|s) griffin (?:st|street)$/,
+  notice:warningNotice('dallasDockReview','Confirm the Canton Gate assignment and event marshaling plan with the Dallas organizer.','kbh')},
+ {area:{south:33.750,north:33.770,west:-84.411,east:-84.390},
+  address:/^285 andrew young (?:international|intl) (?:blvd|boulevard)(?: n ?w)?$/,
+  notice:warningNotice('atlantaDockReview','Confirm the GWCC building, dock, truck exit and whether the event uses the Ivan Allen Jr Boulevard marshaling yard.','gwcc')},
+ {area:{south:32.080,north:32.093,west:-81.095,east:-81.078},
+  address:/^1 international (?:drive|dr)$/,
+  notice:warningNotice('savannahDockReview','Confirm the assigned Savannah North or South dock, bay and any offsite staging instructions.','scc')}
+];
+function venueNotices(stops,roles){
+ const notices=[];
+ for(const {area,address,notice} of venueChecks){
+  const stopRoles=roles.filter(side=>{
+   const stop=stops[side];
+   return pointInBounds([stop?.lat,stop?.lng],area)&&address.test(fold(String(stop.label||'').split(',')[0]));
+  });
+  if(stopRoles.length)notices.push({...notice,stopRoles});
+ }
+ return notices;
+}
 export function auditCommercialRoute(route,profile={},stops={}){
   const inNYC=routeEnters(route,NYC_BOUNDS),inBoston=routeEnters(route,BOSTON_BOUNDS),inBaltimore=routeEnters(route,BALTIMORE_BOUNDS);
   const coverageRegionSources=[];if(inNYC)coverageRegionSources.push('nyc');if(inBoston)coverageRegionSources.push('boston');if(inBaltimore)coverageRegionSources.push('baltimore');
@@ -135,6 +167,7 @@ export function auditCommercialRoute(route,profile={},stops={}){
     }
   }
   const roles=['origin','destination'];
+  matches.push(...venueNotices(stops,roles));
   const restrictedStops=roles.filter(side=>executiveStop(stops[side]));
   if(restrictedStops.length&&!matches.some(n=>n.code==='whiteHouseAccessUnverified'))matches.push(accessNotice(''));
   for(const match of matches.filter(n=>n.code==='whiteHouseAccessUnverified'))match.stopRoles=restrictedStops;

@@ -143,6 +143,7 @@ export const alternateLimit=(provider,expanded)=>expanded?(provider==='here'?6:5
 async function calculateWithProvider(input,validation,selected,fetcher,{includeHereAlternatives=false,includeTomTomAlternatives=false,expanded=false}={}){
  const limit=alternateLimit(selected.id,expanded);
  const[origin,destination]=await Promise.all([resolveTruckStop(input?.origin,selected,fetcher),resolveTruckStop(input?.destination,selected,fetcher)]);
+ if(origin.lat===destination.lat&&origin.lng===destination.lng)throw providerError('Pickup and delivery point to the same location. Check both truck gates with dispatch.',{statusCode:422,retryable:false,provider:selected.label});
  if(origin.confidence<0.7||destination.confidence<0.7)throw providerError('One stop matched with low confidence. Add a full street address or confirm the map pin before routing.',{statusCode:422,retryable:false,provider:selected.label});
  if(selected.id==='tomtom'){
   const vehicle=toTomTomVehicleParams(validation.profile),url=buildTomTomRouteURL({origin,destination,profile:validation.profile,departureTime:input?.departureTime},selected.key);

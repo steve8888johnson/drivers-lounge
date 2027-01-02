@@ -146,21 +146,30 @@ export function dispatchRequest(check={},payload={}){
  if(codes.has('secondaryProviderUnavailable')||check.secondaryError)return '';
  const sides=['origin','destination'];
  const roles=code=>sides.filter(s=>notices.some(n=>n.code===code&&n.stopRoles?.includes(s)));
+ const venueQuestions=[
+  ['houstonDockUnverified','Confirm the assigned Houston freight dock. Loading and unloading are prohibited on the convention center frontage on Avenida de las Americas.'],
+  ['dallasDockReview','Verify whether the Dallas event uses Canton Gate and where trucks must check in.'],
+  ['atlantaDockReview','Confirm the GWCC building and dock, and whether the event uses the Ivan Allen Jr Boulevard marshaling yard.'],
+  ['savannahDockReview','Confirm the Savannah exhibit hall, North or South dock, assigned bay and any offsite truck staging.']
+ ];
  const common=check.persistentGaps;
  const excluded=excludedReview(check);
  const coverage=check.secondary?.truckCoverage||route.truckCoverage;
  const gapNote=modeGapSummary(coverage);
  const affected=sides.filter(s=>{
   const gap=check.approachGaps?.[s];
-  return excluded?.ends.includes(s)||(gapNote&&coverage.zones.includes(s))||check.addressHolds?.[s]||common?.[s]>500||(gap?.samples===42&&gap.maxMeters>500)||
+  return venueQuestions.some(([code])=>roles(code).includes(s))||excluded?.ends.includes(s)||(gapNote&&coverage.zones.includes(s))||check.addressHolds?.[s]||common?.[s]>500||(gap?.samples===42&&gap.maxMeters>500)||
    (Array.isArray(check.accessReview?.passengerTerminals)&&check.accessReview.passengerTerminals.includes(s))||
    check.accessReview?.uTurns?.includes(s)||check.accessReview?.restrictions?.includes(s)||
    roles('nycTrailerAccessUnverified').includes(s)||roles('whiteHouseAccessUnverified').includes(s);
  });
  const label=side=>String(payload?.[side]?.label||'').replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g,' ').trim().slice(0,180);
+ // Resolved stops without a street label may contain literal coordinates.
+ // Keep raw pins out of the copyable message, including the other stop.
+ const privateLabel=value=>/[+\-−]?\d{1,3}(?:\.\d+)?\s*[,;]\s*[+\-−]?\d{1,3}(?:\.\d+)?(?:\s|$)/.test(value);
  const from=label('origin'),to=label('destination');
  const lines=['Truck guidance locked. Please verify this trip before I recalculate.'];
- if(from&&to)lines.push('Requested stops — '+from+' → '+to+'.');
+ if(from&&to&&!privateLabel(from)&&!privateLabel(to))lines.push('Requested stops — '+from+' → '+to+'.');
  const specs=[];
  if(Number.isFinite(profile.trailerLengthFt)&&profile.trailerLengthFt>0)specs.push(profile.trailerLengthFt+' ft trailer');
  if(Number.isFinite(profile.grossWeightLb)&&profile.grossWeightLb>0)specs.push(profile.grossWeightLb.toLocaleString('en-US')+' lb gross');
@@ -181,6 +190,9 @@ export function dispatchRequest(check={},payload={}){
   lines.push('Obtain the authorized '+purpose+' location and access instructions from the White House receiving office.');
  }
  if(codes.has('nycTrailerAccessUnverified'))lines.push('Confirm the designated truck route and applicable permit or exception with NYC DOT for '+(roles('nycTrailerAccessUnverified').join(' and ')||'the NYC stop')+'.');
+ for(const [code,question] of venueQuestions){
+  for(const side of roles(code))lines.push((side==='origin'?'Pickup':'Delivery')+' — '+question);
+ }
  for(const side of affected){
   const turn=check.accessReview?.uTurns?.includes(side);
   const address=check.addressHolds?.[side];

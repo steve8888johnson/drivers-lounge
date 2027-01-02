@@ -214,3 +214,24 @@ test('Washington receiving instructions follow the actual stop role',async()=>{
   assert.match(text,/72 ft overall, 5 axles/);
  }
 });
+
+test('a locked dispatch message with coordinate labels does not expose either pin',async()=>{
+ const {dispatchRequest}=await import('../src/assets/routing/route-cross-check-ui.mjs');
+ for(const label of ['40.719600,-73.915100','+40.7196, -73.9151','40, -73','GPS 40.7196, -73.9151']){
+  for(const side of ['origin','destination']){
+   const text=dispatchRequest({status:'blocked'},{origin:{label:'Office'},destination:{label:'Yard'},[side]:{label}});
+   assert.doesNotMatch(text,/Requested stops|40|73/);
+   assert.match(text,/Truck guidance locked/);
+  }
+ }
+});
+
+test('dock questions use only the current verified notice role and never insert an alternative address',async()=>{
+ const {dispatchRequest}=await import('../src/assets/routing/route-cross-check-ui.mjs');
+ const route={notices:[{code:'houstonDockUnverified',stopRoles:['destination']},{code:'dallasDockReview',stopRoles:['origin']}]};
+ const text=dispatchRequest({status:'blocked'},{route});
+ assert.match(text,/Pickup — Verify whether the Dallas event/);
+ assert.match(text,/Delivery — Confirm the assigned Houston freight dock/);
+ assert.doesNotMatch(text,/1225|Savannah|GWCC/);
+ assert.equal(dispatchRequest({status:'aligned'},{route}),'');
+});

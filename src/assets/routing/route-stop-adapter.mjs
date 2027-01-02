@@ -58,6 +58,9 @@ export function transformTruckRouteRequest(body,{originInput,destinationInput,ga
   if(pin&&gatePinsConfirmed!==true)throw Error('Check the gate coordinates with dispatch and confirm them before calculating.');
   if(pin||selected)request[side]=pin||selected;
  }
+ const a=request.origin,b=request.destination;
+ if(Number.isFinite(a?.lat)&&Number.isFinite(a?.lng)&&a.lat===b?.lat&&a.lng===b?.lng)
+  throw Error('Pickup and delivery point to the same location. Check both truck gates with dispatch.');
  return request;
 }
 
@@ -97,7 +100,10 @@ export function installRouteStopRequestAdapter({root=globalThis.document,scope=g
      return Promise.reject(Error('Confirm the gate pin in the route planner before calculating.'));
     }
     init={...init,body:JSON.stringify(transformTruckRouteRequest(parsed,{originInput,destinationInput}))};
-   }catch{/* The route endpoint performs its own JSON validation. */}
+   }catch(error){
+    if(!(error instanceof SyntaxError))return Promise.reject(error);
+    // The route endpoint performs its own JSON validation.
+   }
   }
   const request=nativeFetch(target,init);
   if(!isRouteRequest)return request;
