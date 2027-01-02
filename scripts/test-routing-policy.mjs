@@ -37,3 +37,8 @@ test('state code extraction handles exact address labels',()=>{
  assert.equal(stateCodeFromStop({label:'611 East Carlson Street, Cheyenne, WY 82009'}),'WY');
  assert.equal(stateCodeFromStop({stateCode:'co'}),'CO');
 });
+
+test('production cannot opt out of independent verification',()=>{
+ const policy=readRoutingPolicy({VERCEL_ENV:'production',DL_REQUIRE_ROUTE_CROSS_CHECK:'false'});
+ assert.equal(applyRoutingPolicy(baseResult(),{},policy).route.guidanceEligible,false);
+});

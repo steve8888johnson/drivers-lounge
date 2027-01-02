@@ -1,10 +1,11 @@
 import{writeFile,mkdir}from'node:fs/promises';
 import{dirname,resolve}from'node:path';
+import{hasIndependentlyVerifiedGuidance}from'../src/assets/routing/ui-core.mjs';
 import{validateTruckProfile}from'../src/assets/routing/core.mjs';
 import{routingBenchmarkCases}from'./routing-benchmark-cases.mjs';
 import{calculateDeployedTruckRoute,fetchDeployedRoutingHealth,normalizeBenchmarkEndpoint}from'./routing-benchmark-transport.mjs';
 
-const fold=value=>String(value||'').toLowerCase().replace(/[_-]/g,' ').replace(/\s+/g,' ').trim();
+import{restrictionRoadName as fold}from'../src/assets/routing/restrictions.mjs';
 const wait=milliseconds=>new Promise(resolve=>setTimeout(resolve,milliseconds));
 const args=new Map(process.argv.slice(2).map(value=>{const[index,...rest]=value.replace(/^--/,'').split('=');return[index,rest.join('=')||true]}));
 const live=/^(?:1|true|yes|on)$/i.test(String(process.env.ROUTING_BENCHMARK_LIVE||''));
@@ -45,16 +46,21 @@ function inspectCase(testCase,result){
  if(!(route.steps||[]).length)failures.push('No turn-by-turn steps.');
  if(result.stopAudit?.status!=='clear')failures.push('Origin or destination did not resolve to a precise stop.');
  if(mode==='consensus'&&testCase.expectGuidance&&crossCheckStatus!=='aligned')failures.push(`Independent providers did not align: ${crossCheckStatus}.`);
+ if(mode==='consensus'&&route.guidanceEligible){
+  if(!hasIndependentlyVerifiedGuidance(route))failures.push('Current independent route verification is missing or inconsistent.');
+  if(!/^[a-f0-9]{40}$/.test(health.revision||'')||route.safetyRecord?.revision!==health.revision)failures.push('Route verification does not match the deployment revision.');
+ }
  if(forbiddenMatches.length&&route.guidanceEligible)failures.push(`Guidance remained eligible on forbidden road match: ${forbiddenMatches.join(', ')}.`);
- if(!forbiddenMatches.length&&critical.length)failures.push(`Unexpected critical notices: ${critical.map(item=>item.code||item.title).join(', ')}.`);
- if(!forbiddenMatches.length&&testCase.expectGuidance&&route.guidanceEligible!==true)failures.push('Expected a reviewable guidance candidate but guidance was blocked.');
+ if(critical.length)failures.push(`Unexpected critical notices: ${critical.map(item=>item.code||item.title).join(', ')}.`);
+ if(testCase.expectGuidance&&route.guidanceEligible!==true)failures.push('Expected a reviewable guidance candidate but guidance was blocked.');
  if(forbiddenMatches.length&&!critical.length)failures.push('Forbidden road matched but no independent critical notice was produced.');
  return{
   status:failures.length?'failed':'passed',failures,forbiddenMatches,criticalNotices:critical,providerRequestMade:true,
+  comparisonMetrics:crossCheck.metrics||null,selectedPrimaryRank:crossCheck.selectedPrimaryRank||1,selectedSecondaryRank:crossCheck.selectedSecondaryRank||1,
   provider:route.provider||'',providerFallback:route.providerFallback||null,crossCheckStatus,crossCheckConfidence:String(crossCheck.confidence||'unknown'),
   guidanceEligible:Boolean(route.guidanceEligible),distanceMeters:Number(route.distanceMeters||0),durationSeconds:Number(route.durationSeconds||0),
   geometryPoints:route.geometry?.length||0,stepCount:route.steps?.length||0,stopAudit:result.stopAudit||null,
-  safetyRecord:{decision:route.safetyRecord?.decision||'',recordId:route.safetyRecord?.recordId||'',expiresAt:route.safetyRecord?.expiresAt||''}
+  safetyRecord:{revision:route.safetyRecord?.revision||'',generatedAt:route.safetyRecord?.generatedAt||'',decision:route.safetyRecord?.decision||'',recordId:route.safetyRecord?.recordId||'',expiresAt:route.safetyRecord?.expiresAt||''}
  };
 }
 
@@ -84,8 +90,8 @@ for(const[index,testCase]of cases.entries()){
 const summary={
  schema:'dl-deployed-routing-benchmark/v1',transport:'deployed-endpoint',mode,startedAt,finishedAt:new Date().toISOString(),
  endpoint:{host:endpoint.host,path:endpoint.path},
- health:{status:health.status||'',crossCheckMode:health.crossCheckMode||'',guidanceAllowed:Boolean(health.guidanceAllowed),
-  readiness:{status:readiness.status,validProviderCount:readiness.validProviderCount,activeProviderCount:readiness.activeProviderCount,independentProviderCount:readiness.independentProviderCount,crossCheckConfigured:Boolean(readiness.crossCheckConfigured),previewEligible:Boolean(readiness.previewEligible),releaseEligible:Boolean(readiness.releaseEligible),blockers:readiness.blockers||[]}},
+ health:{revision:health.revision||'unknown',status:health.status||'',crossCheckMode:health.crossCheckMode||'',guidanceAllowed:Boolean(health.guidanceAllowed),
+  readiness:{status:readiness.status,validProviderCount:readiness.validProviderCount,activeProviderCount:readiness.activeProviderCount,independentProviderCount:readiness.independentProviderCount,crossCheckConfigured:Boolean(health.crossCheckConfigured??readiness.crossCheckConfigured),previewEligible:Boolean(readiness.previewEligible),releaseEligible:Boolean(readiness.releaseEligible),blockers:readiness.blockers||[]}},
  caseCount:results.length,providerRequestCases:results.filter(item=>item.providerRequestMade).length,profileGateCases:results.filter(item=>!item.providerRequestMade).length,
  passed:results.filter(item=>item.status==='passed').length,failed:results.filter(item=>item.status==='failed').length,results
 };

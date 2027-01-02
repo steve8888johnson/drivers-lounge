@@ -52,3 +52,90 @@ test('applying consensus preserves notices and fails closed',()=>{
  assert.ok(result.route.criticalNotices.length>=1);
  assert.equal(result.crossCheck.secondary.provider,'TomTom');
 });
+
+const checkLabels=(a,b)=>compareCommercialRoutes(route('A',line,{steps:[{road:a}]}),route('B',line,{steps:[{road:b}]}));
+test('explicit numbered highway variants match while distinct routes and missing names do not',()=>{
+ for(const [a,b] of [['US Highway 22','US-22'],['Interstate Highway 5 N','I-5'],['State Highway 9B','SR-9B']])
+  assert.equal(checkLabels(a,b).status,'aligned');
+ for(const [a,b] of [['North Main St','Main St'],['US-22','US-22 Business'],['I-35E','I-35W'],['I-5','I-5 truck byp'],['',''],['US-22','SR-22']])
+  assert.equal(checkLabels(a,b).status,'review');
+});
+
+test('highway compass variants require a shared ordered leg and close overall geometry',()=>{
+ const steps=(a,b)=>[{road:a,geometryIndex:0},{road:b,geometryIndex:2},{geometryIndex:3}];
+ const left=route('A',line,{steps:steps('Outer Beltway','Outer Beltway')});
+ const right=route('B',line,{steps:steps('Outer Beltway W','Outer Beltway N')});
+ assert.equal(compareCommercialRoutes(left,right).roads.aliases[0].method,'compass-labels');
+ assert.equal(compareCommercialRoutes(left,{...right,steps:steps('Outer Beltway N','Outer Beltway N')}).status,'review');
+ assert.equal(compareCommercialRoutes(left,{...right,geometry:[line[0],[40,-100],...line.slice(2)]}).roads.aliases.length,0);
+ assert.equal(compareCommercialRoutes(left,{...right,steps:right.steps.map(s=>({...s,geometryIndex:0}))}).status,'review');
+});
+
+test('number aliases require corroboration on two long co-located legs in travel order',()=>{
+ const steps=(road,numbers=[],a=line[0],b=line[1])=>[{road,roadNumbers:numbers,coordinate:a},{coordinate:b}];
+ const left=route('A',line,{steps:steps('I-75')});
+ const compare=steps=>compareCommercialRoutes(left,route('B',line,{steps}));
+ assert.equal(compare(steps('Fisher Fwy',['I-75'])).roads.aliases[0].method,'number-and-leg');
+ for(const other of [steps('Fisher Fwy Ramp',['I-75']),steps('Fisher Fwy',['I-76']),steps('Fisher Fwy',['I-75'],line[1],line[0]),steps('Fisher Fwy',['I-75'],line[0],line[0])])
+  assert.equal(compare(other).status,'review');
+});
+
+const trace=Array.from({length:21},(_,i)=>[40+i*.001,-80+i*.00015]);
+function spanRoute(name,refs,split,geometry=trace){
+ return route('provider',geometry,{steps:[0,split,20].map((geometryIndex,i)=>({geometryIndex,coordinate:geometry[geometryIndex],road:i<2?name:'',roadNumbers:refs}))});
+}
+test('two highway references and ordered segments reconcile different instruction boundaries',()=>{
+ const h=spanRoute('River Tunnel',['I-90','US-12'],7);
+ const t=spanRoute('State Highway 18',['I-90 N','US-12 N'],14);
+ // Different explicit route designations must not be equated by concurrency.
+ assert.equal(compareCommercialRoutes(h,t).status,'review');
+ const another=spanRoute('River Expressway',['I-90 N','US-12 N'],14);
+ assert.equal(compareCommercialRoutes(h,another).roads.aliases[0].method,'numbered-stretch');
+ assert.equal(compareCommercialRoutes(h,spanRoute('Other Rd',['I-90'],14)).status,'review');
+});
+test('require matching jurisdiction, geometry, direction and non-specialty roads for split labels',()=>{
+ const h=spanRoute('CA-99',['CA-99'],6);
+ const compare=(name,ref='CA-99 N',points=trace)=>compareCommercialRoutes(h,spanRoute(name,[ref],14,points));
+ assert.equal(compare('State Route 99').status,'aligned');
+ assert.equal(compare('State Route 99','NV-99').status,'review');
+ assert.equal(compare('State Route 99','CA-99 N',trace.map(([lat,lon],i)=>[lat,i===10?lon+.001:lon])).status,'review');
+ assert.notEqual(compare('State Route 99','CA-99 N',[...trace].reverse()).status,'aligned');
+ for(const name of ['Truck Bypass','Exit 99','Express Lanes','Frontage Rd','Transit Way','Business 99'])
+  assert.equal(compare(name).status,'review');
+});
+
+test('a shared trunk cannot equate distinct state roads, missing inventories or a reversed leg',()=>{
+ const refs=['US-1','I-95'];
+ const left=spanRoute('FL-9',refs,6);
+ assert.equal(compareCommercialRoutes(left,spanRoute('FL-10',refs,14)).status,'review');
+ assert.equal(compareCommercialRoutes({...left,steps:undefined},left).status,'review');
+ const reversed=[trace[0],...trace.slice(1,-1).reverse(),trace.at(-1)];
+ assert.notEqual(compareCommercialRoutes(spanRoute('CA-99',['CA-99'],6),spanRoute('State Route 99',['CA-99 N'],14,reversed)).status,'aligned');
+});
+
+test('different approaches on the same named road trigger review even when the endpoints match',()=>{
+ const a=Array.from({length:201},(_,i)=>[40+i*.001,-75]);
+ const b=a.map(([lat,lon],i)=>[lat,lon+(i===8?.008:0)]);
+ for(const reverse of [true,false]){
+  const result=compareCommercialRoutes(route('A',reverse?[...a].reverse():a),route('B',reverse?[...b].reverse():b));
+  assert.equal(result.status,'review');
+  assert.equal(result.guidanceEligible,false);
+  assert.deepEqual(result.flags,['approach']);
+  assert.ok(result.metrics.approaches[reverse?'destination':'origin'].maxMeters>500);
+ }
+});
+
+test('same road names and endpoints cannot hide a sustained interior detour',()=>{
+ const a=Array.from({length:241},(_,i)=>[40+i*.001,-75]);
+ const b=a.map(([lat,lng],i)=>[lat,lng+Math.max(0,Math.min(1,(i-24)/20,(216-i)/20))*.015]);
+ for(const [x,y] of [[a,b],[b,a]]){
+  const r=compareCommercialRoutes(route('A',x),route('B',y));
+  assert.equal(r.status,'review');
+  assert.equal(r.guidanceEligible,false);
+  assert.deepEqual(r.flags,['corridor']);
+  assert.ok(r.metrics.middle.p95Meters>1000);
+  assert.ok(r.metrics.middle.within150Pct<50);
+  assert.equal(r.metrics.approaches.origin.maxMeters,0);
+ }
+ assert.equal(compareCommercialRoutes(route('A',a),route('B',a)).status,'aligned');
+});

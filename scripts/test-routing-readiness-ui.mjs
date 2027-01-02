@@ -43,3 +43,31 @@ test('loader renders a fail-closed message on network or schema failure',async()
  const documentRef=documentFixture();const result=await loadRoutingReadiness({documentRef,fetchImpl:async()=>new Response('<html>',{status:500,headers:{'content-type':'text/html'}})});
  assert.equal(result,null);assert.equal(documentRef.nodes.get('#mc-routing-readiness').dataset.state,'blocked');assert.match(documentRef.nodes.get('#mc-routing-content').innerHTML,/Do not rely on route generation/i);
 });
+
+test('navigation keeps the badge on parked review for a single provider, including legacy health responses',async t=>{
+ const {refreshRoutingPolicyStatus}=await import('../src/assets/routing/routing-policy-ui.mjs');
+ const badge={dataset:{}},message={};
+ globalThis.document={querySelector:selector=>selector==='#engine-badge'?badge:message};
+ t.after(()=>{delete globalThis.document;});
+ const show=data=>refreshRoutingPolicyStatus({fetcher:async()=>Response.json(data)});
+ const good={status:'dual_provider_ready',configured:true,crossCheckConfigured:true,guidanceAllowed:true,readiness:{releaseEligible:true}};
+ await show(good);
+ assert.match(badge.className,/good/);
+ for(const health of [{...good,status:'single_provider_unverified',crossCheckConfigured:false},{...good,readiness:{}},{...good,guidanceAllowed:false}]){
+  await show(health);
+  assert.equal(badge.textContent,'Parked review only');
+  assert.match(badge.className,/warning/);
+ }
+ await show({...good,policy:{globalDisabled:true}});
+ assert.match(badge.textContent,/hold active/);
+ assert.match(badge.className,/bad/);
+});
+
+test('the optional address lookup requires a ready HERE then TomTom preview',async()=>{
+ const {supportsAddressAudit}=await import('../src/assets/routing/routing-policy-ui.mjs');
+ const health={policy:{environment:'preview'},status:'dual_provider_ready',readiness:{releaseEligible:true},providers:['HERE Routing API v8','TomTom Routing API v1'],guidanceAllowed:true};
+ assert.equal(supportsAddressAudit(health),true);
+ for(const change of [{policy:{environment:'production'}},{policy:{environment:'preview',globalDisabled:true}},{readiness:null},{providers:[]},{providers:health.providers.toReversed()},{guidanceAllowed:false}])
+  assert.equal(supportsAddressAudit({...health,...change}),false);
+ assert.equal(supportsAddressAudit(undefined),false);
+});

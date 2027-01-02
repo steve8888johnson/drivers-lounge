@@ -56,3 +56,33 @@ test('standard route requests are upgraded to the consensus endpoint only',()=>{
  const absolute=consensusRequestTarget('https://example.com/api/truck-route?x=1');
  assert.equal(absolute,'https://example.com/api/truck-route-consensus?x=1');
 });
+
+test('a pasted dispatch gate requires confirmation and stays fixed without geocoding',()=>{
+ const originInput=input(' 40.719600, -73.915100 ');
+ const destinationInput=input('575 Example Road, Example, NY');
+ const original={origin:{address:'Original gate'},destination:{address:destinationInput.value},profile:{trailerLengthFt:53}};
+ for(const gatePinsConfirmed of [undefined,false,'true',1])assert.throws(()=>transformTruckRouteRequest(original,{originInput,destinationInput,gatePinsConfirmed}),/dispatch/);
+ const sent=transformTruckRouteRequest(original,{originInput,destinationInput,gatePinsConfirmed:true});
+ assert.deepEqual(sent.origin,{lat:40.7196,lng:-73.9151,label:'40.719600, -73.915100'});
+ assert.deepEqual(sent.destination,original.destination);
+ assert.deepEqual(sent.profile,original.profile);
+ assert.equal(original.origin.address,'Original gate');
+ assert.equal(sent.gatePinsConfirmed,undefined);
+});
+
+test('ambiguous, unparseable and coarse pins never fall back to address lookup',async()=>{
+ const {looksLikePin}=await import('../src/assets/routing/route-stop-adapter.mjs');
+ for(const value of ['40.71,-73.91','40.712312,','91.4567, -73.4567','40.1234, -181.9912','40.1234; -73.1199','40.1234 -73.1199','40.1234, −73.9237','40.8134, -73.9999 extra','-122.2008, 37.7470']){
+  assert.equal(looksLikePin(value),true,value);
+  assert.throws(()=>transformTruckRouteRequest({destination:{address:value}},{destinationInput:input(value),gatePinsConfirmed:true}),/latitude/,value);
+ }
+ for(const address of ['1 Hotel Rd, Newark, NJ','55-15 Grand Ave, Maspeth, NY','148-18 134th St, Jamaica, NY','Current GPS location'])assert.equal(looksLikePin(address),false);
+});
+
+test('different spellings of the same gate cannot become both stops',()=>{
+ const destinationInput=input('40.719600, -73.915100');
+ const selected=input('Gate A');
+ writeSelectedStop(selected,{lat:40.7196,lng:-73.9151,label:'Gate A'});
+ for(const originInput of [input('40.7196,-73.9151'),selected])
+  assert.throws(()=>transformTruckRouteRequest({},{originInput,destinationInput,gatePinsConfirmed:true}),/same location/);
+});

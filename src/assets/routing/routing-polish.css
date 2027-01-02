@@ -54,3 +54,9 @@
  .mode-switch{grid-template-columns:1fr}
  .mode-switch button,.mode-switch a{min-height:42px}
 }
+
+.route-cross-check .dispatch-check{margin-top:9px;border-top:1px solid #526479;padding-top:5px;min-width:0}
+.route-cross-check .dispatch-check summary{cursor:pointer;color:#e4f1fc;font-size:14px;font-weight:700;line-height:1.35;padding:12px 0}
+.route-cross-check .dispatch-check p{white-space:pre-line;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text;line-height:1.5}
+.route-cross-check .dispatch-check button{min-height:44px;padding:8px 14px;border-radius:9px;background:#d7ecfa;color:#102538;font-weight:700;border:none;margin:9px 10px 0 0}
+.route-cross-check .dispatch-check span{font-size:13px;color:#c9e4f4}

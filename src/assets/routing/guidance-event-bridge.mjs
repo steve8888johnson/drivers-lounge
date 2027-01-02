@@ -1,11 +1,10 @@
-const ROUTE_KEY='dl-routing-last-candidate-v1';
+import{getReviewedRoute}from'./ui-core.mjs';
 const $=selector=>document.querySelector(selector);
 let driving=false,lastDeviation='';
-function route(){try{return JSON.parse(localStorage.getItem(ROUTE_KEY)||'null')?.route||null}catch{return null}}
 function dispatch(type,detail={}){document.dispatchEvent(new CustomEvent(type,{detail}));}
 function checkDriving(){
  const active=Boolean(document.body?.classList.contains('drive-mode'));if(active===driving)return;
- driving=active;const current=route();dispatch(active?'routing-guidance-started':'routing-guidance-stopped',active?{routeId:current?.safetyRecord?.recordId||'',provider:current?.provider||''}:{message:'Guidance stopped or interrupted.'});
+ driving=active;const current=getReviewedRoute();dispatch(active?'routing-guidance-started':'routing-guidance-stopped',active?{routeId:current?.safetyRecord?.recordId||'',provider:current?.provider||''}:{message:'Guidance stopped or interrupted.'});
 }
 function checkWarning(){
  const text=String($('#drive-warning')?.textContent||'').trim();if(!/^ROUTE DEVIATION:/i.test(text)||text===lastDeviation)return;lastDeviation=text;

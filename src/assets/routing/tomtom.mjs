@@ -62,8 +62,52 @@ const pointIndexFor=(instruction,geometry)=>{
 };
 const notice=(code,title,severity='info')=>({code,title,severity});
 
-export function normalizeTomTomRoute(payload,profileInput={}){
- const route=payload?.routes?.[0];if(!route)throw new Error('The commercial routing fallback returned no route.');
+// The request mode alone does not establish the mode used for each leg.
+// https://developer.tomtom.com/routing-api/documentation/tomtom-maps/calculate-route
+// The two endpoint indices enclose edges. Adjacent sections share a point.
+function truckCoverage(sections,geometry,settings){
+ const lastIndex=geometry.length-1;
+ const types=name=>sections.filter(s=>String(s?.sectionType||'').toUpperCase()===name);
+ const modes=types('TRAVEL_MODE');
+ const nonTruck=modes.filter(s=>String(s.travelMode||'').toLowerCase()!=='truck').length;
+ const carpool=types('CARPOOL').length;
+ let end=0,invalid=false;
+ for(const {startPointIndex:a,endPointIndex:b} of [...modes].sort((a,b)=>a.startPointIndex-b.startPointIndex)){
+  if(!Number.isInteger(a)||!Number.isInteger(b)||a!==end||a<0||b<=a||b>lastIndex){invalid=true;break;}
+  end=b;
+ }
+ const modeConflict=Array.isArray(settings)&&settings.some(s=>s?.key==='travelMode'&&String(s.value).toLowerCase()!=='truck');
+ const complete=!invalid&&end===lastIndex;
+ // Localize the hold along the polyline. Straight-line distance would
+ // mislabel a later loop past the origin as a departure restriction.
+ // Never return a rejected candidate's path, index or directions.
+ const gaps=[],zones=new Set();
+ if(complete&&nonTruck){
+  const chain=[0];
+  for(let i=1;i<geometry.length;i++)chain.push(chain[i-1]+distanceMeters(geometry[i-1],geometry[i]));
+  const total=chain[lastIndex];
+  if(Number.isFinite(total)&&total>0){
+   for(const section of modes){
+    if(String(section.travelMode||'').toLowerCase()==='truck')continue;
+    const start=chain[section.startPointIndex],finish=chain[section.endPointIndex];
+    if(start<2000)zones.add('origin');
+    if(finish>2000&&start<total-2000&&total>4000)zones.add('middle');
+    if(total-finish<2000)zones.add('destination');
+    if(gaps.length<8)gaps.push({
+     fromStartMeters:Math.round(start),fromEndMeters:Math.round(total-finish),
+     lengthMeters:Math.round(finish-start),
+     touchesStart:section.startPointIndex===0,touchesEnd:section.endPointIndex===lastIndex
+    });
+   }
+  }
+ }
+ return {sections:modes.length,nonTruck,complete,modeConflict,carpool,
+  ...(gaps.length?{zones:[...zones],gaps}:{}),
+  confirmed:complete&&!nonTruck&&!modeConflict};
+}
+
+export function normalizeTomTomRoute(payload,profileInput={},index=0){
+ const route=payload?.routes?.[index];if(!route)throw new Error('The commercial routing fallback returned no route.');
  const geometry=[];
  for(const leg of route.legs||[]){
   const points=(leg.points||[]).map(coordinateOf).filter(Boolean);
@@ -81,7 +125,9 @@ export function normalizeTomTomRoute(payload,profileInput={}){
    action:String(item.maneuver||item.instructionType||'continue').toLowerCase(),
    instruction:String(item.message||item.combinedMessage||item.maneuver||'Continue'),
    direction:String(item.maneuver||''),
-   road:String(item.street||item.signpostText||(item.roadNumbers||[]).join(' / ')||''),
+   roadNumbers:Array.isArray(item.roadNumbers)?item.roadNumbers.filter(value=>typeof value==='string').slice(0,6):[],
+   ...(item.signpostText&&!item.street?{signOnly:true}:{}),
+   road:String(item.street||item.signpostText||(Array.isArray(item.roadNumbers)?item.roadNumbers:[]).join(' / ')||''),
    lengthMeters:Math.max(0,nextOffset-routeOffset),
    durationSeconds:Math.max(0,nextTime-travelTime),
    coordinate,
@@ -94,10 +140,17 @@ export function normalizeTomTomRoute(payload,profileInput={}){
   });
  }
  const notices=[];
+ const coverage=truckCoverage(route.sections||[],geometry,payload.report?.effectiveSettings);
+ if(!coverage.complete||coverage.modeConflict)notices.push(notice('truckModeUnconfirmed',
+  'TomTom could not confirm truck routing over the full path. Recalculate while parked.','critical'));
+ if(coverage.carpool)notices.push(notice('carpoolEligibilityUnverified',
+  'TomTom reports a carpool-only section. This truck profile cannot establish access.','critical'));
+ if(steps.some(step=>step.action==='make_uturn'))notices.push(notice('violatedAvoidUTurns','TomTom returned a U-turn maneuver. Guidance is blocked until a route without the maneuver is independently verified.','critical'));
  for(const section of route.sections||[]){
   const sectionType=String(section.sectionType||'').toUpperCase();
   const travelMode=String(section.travelMode||'').toLowerCase();
-  if(sectionType==='PEDESTRIAN'||(travelMode&&travelMode!=='truck'))notices.push(notice('nonTruckSection','The fallback route contains a section not confirmed for truck travel.','critical'));
+  const mismatch=sectionType==='PEDESTRIAN'||((sectionType==='TRAVEL_MODE'||travelMode)&&travelMode!=='truck');
+  if(mismatch&&!notices.some(n=>n.code==='nonTruckSection'))notices.push(notice('nonTruckSection','The fallback route contains a section not confirmed for truck travel.','critical'));
  }
  if(!instructions.length)notices.push(notice('missingGuidance','The fallback provider returned route geometry without turn-by-turn guidance.','critical'));
  const criticalNotices=notices.filter(item=>item.severity==='critical');
@@ -115,6 +168,7 @@ export function normalizeTomTomRoute(payload,profileInput={}){
  return{
   schema:'dl-commercial-route/v1',
   provider:'TomTom Routing API v1',
+  truckCoverage:coverage,
   providerRouteId:'',
   routeClass:'commercial-restriction-aware-fallback',
   calculatedAt:new Date().toISOString(),

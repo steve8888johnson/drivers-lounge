@@ -3,7 +3,7 @@ import assert from'node:assert/strict';
 import{calculateTruckRoute}from'../api/truck-route.mjs';
 
 const profile={heightFt:13,heightIn:6,widthFt:8,widthIn:6,overallLengthFt:72,trailerLengthFt:53,grossWeightLb:80000,currentWeightLb:78000,axleCount:5,trailerAxleCount:2,trailerCount:1,singleAxleGroupLb:12000,tandemAxleGroupLb:34000,tripleAxleGroupLb:0,hazmatCategories:[],routePreference:'fast'};
-const routePayload={routes:[{summary:{lengthInMeters:10000,travelTimeInSeconds:600,trafficDelayInSeconds:0},legs:[{points:[{latitude:41.14,longitude:-104.82},{latitude:40.9,longitude:-104.5}]}],sections:[],guidance:{instructions:[{routeOffsetInMeters:0,travelTimeInSeconds:0,point:{latitude:41.14,longitude:-104.82},pointIndex:0,maneuver:'DEPART',message:'Depart',street:'I-25'},{routeOffsetInMeters:10000,travelTimeInSeconds:600,point:{latitude:40.9,longitude:-104.5},pointIndex:1,maneuver:'ARRIVE',message:'Arrive',street:'I-25'}]}}]};
+const routePayload={routes:[{summary:{lengthInMeters:10000,travelTimeInSeconds:600,trafficDelayInSeconds:0},legs:[{points:[{latitude:41.14,longitude:-104.82},{latitude:40.9,longitude:-104.5}]}],sections:[{sectionType:'TRAVEL_MODE',startPointIndex:0,endPointIndex:1,travelMode:'truck'}],guidance:{instructions:[{routeOffsetInMeters:0,travelTimeInSeconds:0,point:{latitude:41.14,longitude:-104.82},pointIndex:0,maneuver:'DEPART',message:'Depart',street:'I-25'},{routeOffsetInMeters:10000,travelTimeInSeconds:600,point:{latitude:40.9,longitude:-104.5},pointIndex:1,maneuver:'ARRIVE',message:'Arrive',street:'I-25'}]}}]};
 
 function geocode(label,type,lat,lon){return{results:[{type,id:label,matchConfidence:{score:1},address:{freeformAddress:label},position:{lat,lon}}]};}
 

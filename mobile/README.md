@@ -12,10 +12,10 @@ Use Node 22. Install root dependencies with npm ci, then:
     cd mobile
     npm ci
     npm test
-    DL_API_ORIGIN=https://drivers-lounge-f2fjsdxfm-steves-projects-c46af6ff.vercel.app npm run build
+    npm run build
     npm run init
 
-On Windows PowerShell, set $env:DL_API_ORIGIN before npm run build.
+Preview builds default to https://driverslounge.app and use live services. Set DL_PREVIEW_API_ORIGIN in GitHub Actions or DL_API_ORIGIN locally to use an approved preview instead. An unavailable override stops the build.
 The build checks API health, reads the public browser configuration, runs the
 existing web packaging step, bundles dependencies, and checks local asset links.
 It never retrieves routing keys or privileged Supabase keys.

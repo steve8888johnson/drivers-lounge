@@ -6,6 +6,7 @@ export default function handler(req,res){
  const policy=readRoutingPolicy(),readiness=readRoutingProviderReadiness(process.env,policy);
  const providers=readiness.providers.filter(item=>item.active).map(item=>item.label);
  return send(res,200,{
+  revision:/^[a-f0-9]{40}$/i.test(process.env.VERCEL_GIT_COMMIT_SHA||'')?process.env.VERCEL_GIT_COMMIT_SHA:'unknown',
   configured:readiness.validProviderCount>0,guidanceAllowed:readiness.guidanceAllowed,
   provider:readiness.primaryProvider?.label||null,providers,fallback:readiness.secondaryProvider?.label||null,
   crossCheckConfigured:readiness.crossCheckConfigured,

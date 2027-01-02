@@ -1,14 +1,11 @@
 import{appendIncidentEvent,verifyIncidentChain}from'./route-incident-log.mjs';
-const KEY='dl-route-incident-log-v1',ROUTE_KEY='dl-routing-last-candidate-v1';
+const KEY='dl-route-incident-log-v1';
 let queue=Promise.resolve(),currentRouteId='';
 const $=selector=>document.querySelector(selector);
 function read(){try{const value=JSON.parse(localStorage.getItem(KEY)||'[]');return Array.isArray(value)?value:[]}catch{return[]}}
 function write(events){localStorage.setItem(KEY,JSON.stringify(events.slice(-500)));}
-function routeId(){
- if(currentRouteId)return currentRouteId;try{return JSON.parse(localStorage.getItem(ROUTE_KEY)||'null')?.route?.safetyRecord?.recordId||''}catch{return''}
-}
 function log(type,{position=null,details={}}={}){
- queue=queue.then(async()=>{const events=await appendIncidentEvent(read(),{routeId:routeId(),type,position,details});write(events);updateStatus(events);}).catch(()=>{});return queue;
+ const routeId=currentRouteId;queue=queue.then(async()=>{const events=await appendIncidentEvent(read(),{routeId,type,position,details});write(events);updateStatus(events);}).catch(()=>{});return queue;
 }
 function ensure(){
  const packet=$('#offline-route-packet');if(!packet||$('#route-incident-controls'))return;
